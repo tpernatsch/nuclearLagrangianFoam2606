@@ -5,11 +5,29 @@ It is set up after F.L. de Wit's MSc thesis (TU Delft, 2025), referred to here a
 
 | File | Purpose |
 |---|---|
-|  | **Run this.** It asks the questions (numbered options, suggested answer in [brackets], Enter accepts it), then writes one complete case per flowrate into  |
-|  | The suggested answers, plus the settings that are not asked (e.g. the liquid level, fixed at 300 mm). Normally not edited |
-|  | Reduces a finished run to CSV tables for comparison with LDA and imaging |
+| `setupCase.py` | **Run this.** It asks the questions (numbered options, suggested answer in [brackets], Enter accepts it), then writes one complete case per flowrate into `cases/` |
+| `caseDefaults.py` | The suggested answers (water LDA experiment), plus the settings that are not asked (e.g. the liquid level, fixed at 300 mm). Normally not edited |
+| `caseDefaults_deWit.py` | The same for the [dW] thesis set-up; select it with `--config caseDefaults_deWit.py` |
+| `postProcessLDA.py` | Reduces a finished run to CSV tables for comparison with LDA and imaging |
 
 
+
+## Defaults: the water LDA experiment
+
+`caseDefaults.py` follows the water / glass-bead LDA experiment:
+- water, 0.05 L/min (50 mL/min), axisymmetric 5° wedge (medium: 12 × 150 cells), degassing top;
+- bubble size from detachment at the 1 mm orifice (`BUBBLE_DIAMETER = "orifice"`): the larger of Tate (static) and Davidson–Schüler (dynamic). For water this gives 3.55 mm up to ~0.1 L/min and 6.6 mm at 0.3 L/min. Replace it with imaging when available (a typed value is option 3 of the bubble question);
+- LDA planes at the measured heights, 0.09 / 0.14 / 0.19 / 0.24 m;
+- LDA radii `"measured"`: the 13 traverse points, r = 1 + 13/12·k mm (1 mm from the axis to 1 mm from the wall). `"thesis"` gives the [dW] points; a list in metres or typed radii (questionnaire) also work.
+
+The thesis set-up (AG40, 3D O-grid, 0.3 L/min, [dW] bubble table) is kept in `caseDefaults_deWit.py`:
+
+    python3 setupCase.py --config caseDefaults_deWit.py            # questionnaire with the thesis answers
+    python3 setupCase.py --defaults --config caseDefaults_deWit.py # no questions
+
+The flowrate accepts up to 3 decimals (e.g. 0.05). Values outside 0.02–0.5 L/min ask for confirmation. The [dW] bubble table only covers 0.1–0.5 L/min in AG40; outside that range, or for water, the summary warns that it is clipped or used out of scope.
+
+## Questionnaire
 
 The questionnaire has six steps (plus optional advanced settings):
 
@@ -17,7 +35,7 @@ The questionnaire has six steps (plus optional advanced settings):
 2. **Geometry and mesh:** tube height, format  (the liquid level stays at 0.30 m); mesh level, with cell counts and cell/d<sub>b</sub> shown
 3. **Bubbles:** diameter from the thesis table or a typed value ( mm); size model
 4. **Physics:** turbulence (laminar / LaheyKEpsilon / kOmegaSSTSato / mixtureKEpsilon), drag, lift and its wall damping, wall lubrication, turbulent dispersion and C<sub>td</sub> (skipped when laminar)
-5. **Measurements:** LDA plane heights ( m) and the LDA point layout
+5. **Measurements:** LDA plane heights ( m), the LDA radii (measured traverse / thesis / typed) and the point layout
 6. **Run control:** simulated time, start of averaging, processors
 
 Advanced (optional): time step, Courant number, relaxation, correctors, faceMomentum, aspect ratio, C<sub>vm</sub>, write interval, probe frequency, force output, orifice diameter.
