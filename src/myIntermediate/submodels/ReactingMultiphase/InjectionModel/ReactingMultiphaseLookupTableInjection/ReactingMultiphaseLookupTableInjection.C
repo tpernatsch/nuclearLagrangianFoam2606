@@ -202,7 +202,7 @@ void Foam::ReactingMultiphaseLookupTableInjection<CloudType>::setPositionAndCell
     }
     else
     {
-        injectorI = parcelI*injectorCells_.size()/nParcels;
+        injectorI = int64_t(parcelI)*int64_t(injectorCells_.size())/nParcels;
     }
 
     position = injectors_[injectorI].x();
@@ -221,7 +221,7 @@ void Foam::ReactingMultiphaseLookupTableInjection<CloudType>::setProperties
     typename CloudType::parcelType& parcel
 )
 {
-    label injectorI = parcelI*injectorCells_.size()/nParcels;
+    label injectorI = int64_t(parcelI)*int64_t(injectorCells_.size())/nParcels;
 
     // set particle velocity
     parcel.U() = injectors_[injectorI].U();
