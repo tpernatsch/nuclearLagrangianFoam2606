@@ -766,7 +766,19 @@ def checks(cfg, d):
         eu = getattr(cfg, "EULERIAN", {}) or {}
         if eu.get("enabled") and "transient" in stages(cfg) and not eulerian_on(cfg):
             w.append("EULERIAN enabled but not written: needs PARTICLES walls 'stick' and a diameter up to "
-                     f"EULERIAN max_diameter = {eu.get('max_diameter', 1e-7):g} m")
+                     f"EULERIAN max_diameter = {eu.get('max_diameter', 2e-5):g} m")
+        if eulerian_on(cfg):
+            big = [x for x in eulerian_sizes(cfg) if x > 1e-7]
+            if eulerian_mode(cfg) == "steady" and any(x > 5e-6 * (1 + 1e-9) for x in eulerian_sizes(cfg)):
+                w.append("EULERIAN mode 'steady' with sizes above 5 um: they may have no steady state (trapped in "
+                         "closed orbits of the convection, N grows without bound); use mode 'transient' or 'auto'")
+            if big and not eu.get("drift", True):
+                w.append(f"EULERIAN drift off with sizes above 100 nm ({', '.join(f'{x:g}' for x in big)} m): "
+                         "their settling is missing from the Eulerian solution (the cloud has gravity)")
+            lifted = [x for x in eulerian_sizes(cfg) if x >= pp.get("lift_dmin", 1e-6)] if pp.get("lift") else []
+            if lifted:
+                w.append(f"EULERIAN: no lift in the Eulerian model; the cloud's {pp['lift']} lift acts on "
+                         f"{', '.join(f'{x:g}' for x in lifted)} m (compare those sizes with that in mind)")
         if pp.get("brownian", "BoundedBrownianMotion") == "BoundedBrownianMotion":
             w.append("BoundedBrownianMotion: for dt >> tauP the parcel diffusivity is dt/(2 tauP) x Stokes-Einstein "
                      "(and sub-100 nm parcels get ~thermal speed -> very slow); stock 'BrownianMotion' is exact there "
@@ -1487,7 +1499,7 @@ if __name__ == "__main__":
 
 
 def eulerian_sizes(cfg):
-    dmax = (getattr(cfg, "EULERIAN", {}) or {}).get("max_diameter", 1e-7)
+    dmax = (getattr(cfg, "EULERIAN", {}) or {}).get("max_diameter", 2e-5)
     return [x for x in cfg.PARTICLES["diameters"] if x <= dmax * (1 + 1e-9)]
 
 
@@ -1501,15 +1513,27 @@ def size_label(x):
     return "d" + (f"{x * 1e9:.4g}nm" if x < 1e-6 else f"{x * 1e6:.4g}um").replace(".", "p")
 
 
+def eulerian_mode(cfg):
+    """EULERIAN mode: 'steady', 'transient' or 'auto' = transient when a size is above 5 um (sizes that settle
+    slower than the convection get trapped in closed orbits and have no steady state)."""
+    m = (getattr(cfg, "EULERIAN", {}) or {}).get("mode", "auto")
+    if m == "auto":
+        return "transient" if any(x > 5e-6 * (1 + 1e-9) for x in eulerian_sizes(cfg)) else "steady"
+    return m
+
+
 def write_eulerian(c, cfg, d):
     """eulerian/: the Eulerian counterpart of the cloud, solved by Allrun after the Lagrangian stage on its final
     flow (particleConcentrationFoam, applications/solvers). Per PARTICLES size up to EULERIAN['max_diameter'], the
     steady div(phi N) = laplacian(D N) + S with D = kB T Cc/(3 pi mu d) as the BrownianMotion force, N = 0 on the
-    cloud's sticky walls and a uniform S (stickReplaceInteraction re-injects volume-uniformly)."""
+    cloud's sticky walls and a uniform S (stickReplaceInteraction re-injects volume-uniformly). With EULERIAN drift
+    the flux is that of the local-equilibrium particle velocity (settling + inertial lag), absorbed by the walls."""
     if not eulerian_on(cfg):
         return
     eu, pp = cfg.EULERIAN, cfg.PARTICLES
     sizes = eulerian_sizes(cfg)
+    mode = eulerian_mode(cfg)
+    transient = mode == "transient"
     c.write("eulerian/constant/particleConcentrationProperties", f"""
 diameters   ({" ".join(f"{x:g}" for x in sizes)});    // [m] PARTICLES diameters up to EULERIAN max_diameter
 labels      ({" ".join(size_label(x) for x in sizes)});    // fields N_<label>, J_<label>, D_<label>
@@ -1519,7 +1543,18 @@ rho         {fmt(cfg.RHO)};    // [kg/m3], viscosity transport: mu = rho nu(T)
 lambda      {fmt(pp.get('brownian_lambda', 1e-12))};    // [m] Cunningham, as BrownianMotion
 source      1;          // [1/m3/s] uniform; v_d = flux/A/N_mean does not depend on it
 tolerance   {eu.get('tolerance', 1e-8):g};    // steady: largest relative change of N per iteration and residual below
+drift       {"yes" if eu.get("drift", True) else "no"};    // settling + inertia: v_p = U + tau_p [(1 - rho/rho_p) g - (U.grad)U]
+rhoParticle {fmt(pp['particle']['rho0'])};    // [kg/m3] PARTICLES particle rho0
+inertia     {"yes" if eu.get("inertia", True) else "no"};    // drift: include -(U.grad)U
+mode        {mode};    // steady | transient (EULERIAN mode {eu.get("mode", "auto")!r})
+N0          1;          // [1/m3] transient: initial uniform N (the cloud's uniform injection)
+replace     yes;        // transient: source = deposition of the previous step / V (as stickReplace)
+maxCo       {eu.get('max_co', 0.8):g};        // transient: deltaT from the Courant number of the particle flux (0 = controlDict deltaT)
 """)
+    c.write("eulerian/constant/g", """
+dimensions      [0 1 -2 0 0 0 0];
+value           (0 0 -9.81);
+""", cls="uniformDimensionedVectorField", obj="g")
     sinks = "\n".join(f"    {p:<12}{{ type fixedValue; value uniform 0; }}" for p in fluid_patches(cfg))
     c.write("eulerian/0/N", f"""
 dimensions      [0 -3 0 0 0 0 0];
@@ -1527,12 +1562,30 @@ internalField   uniform 0;
 boundaryField
 {{
     #includeEtc "caseDicts/setConstraintTypes"
-    // the cloud's sticky walls: perfect sinks (the reported deposition flux is -D dN/dn there)
+    // the cloud's sticky walls: perfect sinks (deposition flux -D dN/dn, plus the absorbed drift with drift yes)
 {sinks}
 }}
 """, cls="volScalarField", obj="N")
     nit = int(eu.get("max_iterations", 20000))
-    c.write("eulerian/system/controlDict", f"""
+    if transient:
+        t_end = cfg.TRANSIENT_END_TIME - (pp.get("SOI", 0) or 0)
+        dt, dw = eu.get("dt", 0.1), eu.get("write_interval", 20)    # dt: upper limit, the solver sets it from maxCo
+        c.write("eulerian/system/controlDict", f"""
+application     particleConcentrationFoam;
+startFrom       startTime;
+startTime       0;      // = the cloud's SOI
+stopAt          endTime;
+endTime         {t_end:g};    // [s] the cloud's window: TRANSIENT_END_TIME - SOI
+deltaT          {dt:g};    // upper limit: the solver lowers it to maxCo of the particle flux
+writeControl    adjustableRunTime;
+writeInterval   {dw:g};    // v_d at every write in postProcessing/depositionVelocity.dat
+purgeWrite      0;
+writeFormat     ascii;
+writePrecision  10;
+runTimeModifiable false;
+""")
+    else:
+        c.write("eulerian/system/controlDict", f"""
 application     particleConcentrationFoam;
 startFrom       startTime;
 startTime       0;
@@ -1546,15 +1599,17 @@ writeFormat     ascii;
 writePrecision  10;
 runTimeModifiable false;
 """)
-    c.write("eulerian/system/fvSchemes", """
-ddtSchemes      { default steadyState; }
-gradSchemes     { default Gauss linear; }
-divSchemes      { default none; div(phi,N) Gauss linearUpwind grad(N); }
-laplacianSchemes { default Gauss linear corrected; }
-interpolationSchemes { default linear; }
-snGradSchemes   { default corrected; }
+    c.write("eulerian/system/fvSchemes", f"""
+ddtSchemes      {{ default {"Euler" if transient else "steadyState"}; }}
+gradSchemes     {{ default Gauss linear; }}
+divSchemes      {{ default none; div(phi,N) {"Gauss vanLeer" if transient else "Gauss linearUpwind grad(N)"}; }}    // transient: bounded (linearUpwind gives N < 0 under settling)
+laplacianSchemes {{ default Gauss linear corrected; }}
+interpolationSchemes {{ default linear; }}
+snGradSchemes   {{ default corrected; }}
 """)
     c.write("eulerian/system/fvSolution", """
+solvers { N { solver PBiCGStab; preconditioner DILU; tolerance 1e-12; relTol 0; } }
+""" if transient else """
 solvers { N { solver PBiCGStab; preconditioner DILU; tolerance 1e-14; relTol 0.01; } }
 relaxationFactors { equations { N 0.9; } }
 """)
@@ -2038,7 +2093,10 @@ def particles_on(cfg):
     return bool(getattr(cfg, "PARTICLES", {}).get("enabled")) and "transient" in stages(cfg)
 
 
-WALL_GAP = 250e-6    # [m] distance kept from the walls when injecting over the whole domain
+WALL_GAP = 10e-6     # [m] distance kept from the walls when injecting over the whole domain. Small: a wide gap
+                     # (was 250 um = 28 % of the 1.8 mm A gap) empties the near-wall layer, where the micron
+                     # deposits start, and the sub-micron sizes need ~gap^2/D to refill it. Points that fall between
+                     # the circle and the polygonal mesh wall are dropped (ignoreOutOfBounds)
 
 
 def injection_mode(cfg):
@@ -3587,18 +3645,21 @@ def questionnaire(cfg):
                                             pp.get("release_duration", 0) or 0, 0,
                                             cfg.TRANSIENT_END_TIME - pp["SOI"], "s")
     cfg.PARTICLES = pp
-    eu = dict(getattr(cfg, "EULERIAN", None) or {"enabled": False, "max_diameter": 1e-7,
+    eu = dict(getattr(cfg, "EULERIAN", None) or {"enabled": False, "max_diameter": 2e-5, "drift": True, "inertia": True,
                                                    "tolerance": 1e-8, "max_iterations": 20000})
     if pp["enabled"]:
-        n_eu = sum(d <= eu.get("max_diameter", 1e-7) for d in pp["diameters"])
+        n_eu = sum(d <= eu.get("max_diameter", 2e-5) for d in pp["diameters"])
         if pp.get("walls") != "stick" or not n_eu:
             print("\n   Eulerian concentration: not available (needs walls 'stick' and a diameter up to "
-                  f"{eu.get('max_diameter', 1e-7):g} m)")
+                  f"{eu.get('max_diameter', 2e-5):g} m)")
             eu["enabled"] = False
         else:
             eu["enabled"] = Ask.yes(f"\nAfter the Lagrangian run, solve the Eulerian concentration "
                                     f"(particleConcentrationFoam on the final flow) for the {n_eu} size(s) up to "
-                                    f"{eu.get('max_diameter', 1e-7):g} m?", eu.get("enabled", True))
+                                    f"{eu.get('max_diameter', 2e-5):g} m?", eu.get("enabled", True))
+            if eu["enabled"]:
+                eu["drift"] = Ask.yes("   with the settling + inertial drift of the particles "
+                                      "(local equilibrium; needed above ~100 nm)?", eu.get("drift", True))
     else:
         eu["enabled"] = False
     cfg.EULERIAN = eu

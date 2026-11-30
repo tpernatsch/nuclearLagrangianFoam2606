@@ -236,7 +236,7 @@ CLUSTER = dict(enabled=False, ntasks=64, account="eu", extra=[])
 #                    positions random (seeded), uniform in the 3D volume (r drawn with pdf ~ r), all unique.
 #                    Wedge: angle within 90 % of the wedge; the parcels move across it (Brownian, lift)
 #                    and the wedge faces reflect them.
-#   injection      : "domain"   -> random unique points in the whole liquid (0.25 mm off the walls), manualInjection
+#   injection      : "domain"   -> random unique points in the whole liquid (10 um off the walls, setupCase WALL_GAP), manualInjection
 #                    "central"  -> random unique points in the central region (margin, below)
 #                    "cellZone" -> cellZoneInjection over the cellZone 'liquid' (whole mesh, made by topoSet in
 #                                  Allrun): random points in every cell, ~n_per_injection, all at SOI (no duration)
@@ -245,7 +245,11 @@ CLUSTER = dict(enabled=False, ntasks=64, account="eu", extra=[])
 #   particle       : constantProperties (mu0 = salt mu(TRef) unless given)
 PARTICLES = dict(
     enabled=True,
-    diameters=[1e-9, 2e-9, 5e-9, 1e-8, 2e-8, 1e-7, 1e-6, 1e-5, 2e-5],   # [m]; nothing above 20 um (50/100 um were exploratory)
+    diameters=[1e-9, 2e-9, 5e-9, 1e-8, 2e-8, 1e-7, 1e-6],   # [m]; nothing above 1 um: 10 and 20 um only deposit in an
+                                                            # initial burst (the parcels released next to the walls, all
+                                                            # in ~100 s), then stay in the steady convection loop with no
+                                                            # further deposition (liftTest_20261127 gap10/map, Nov 2026).
+                                                            # Add 1e-5, 2e-5 back to see that burst
     n_per_injection=20000,
     SOI=1.0,                                    # [s]
     release_duration=2.0,                       # [s] positions released one by one over this time (0 = all at SOI)
@@ -284,9 +288,24 @@ PARTICLES = dict(
 # solves, per size, the steady Brownian-diffusion concentration: walls N = 0 (as 'stick'), uniform source (as the
 # stickReplace re-injection), D as the BrownianMotion force, mu as the parcels (PARTICLES carrier_mu_T). Results:
 # eulerian/postProcessing/depositionVelocity.dat and the wall fluxes J_<label>.
+# drift: the particles move with the local-equilibrium velocity U + tau_p[(1 - rho/rho_p) g - (U.grad)U] (settling
+# as the cloud's gravity force, plus the inertial lag), absorbed by the sticky walls; valid while the particle
+# Stokes number is << 1 (20 um Ru: tau_p ~ 1e-4 s). Lift, as the cloud's Ekanayake force above lift_dmin, is NOT in it.
 EULERIAN = dict(
     enabled=True,
-    max_diameter=1e-7,      # [m] the PARTICLES sizes up to this (no settling, inertia or lift in the model)
+    max_diameter=2e-5,      # [m] the PARTICLES sizes up to this
+    drift=True,             # settling + inertial drift (needed above ~100 nm: Ru settles at ~0.01 um/s at 100 nm)
+    inertia=True,           # drift: include the -(U.grad)U inertial lag (negligible at these Stokes numbers)
+    mode="auto",            # "steady" | "transient" | "auto" (transient when a size is above 5 um: sizes settling
+                            # slower than the convection get trapped in closed orbits and have no steady state).
+                            # transient: from a uniform N over the cloud's window (SOI to TRANSIENT_END_TIME), source =
+                            # deposition of the previous step / V (as stickReplace), v_d at every write
+    dt=0.1,                 # [s] transient time step, upper limit: the solver lowers it to max_co
+    max_co=0.8,             # transient: Courant number of the particle flux (~0.02 s on the B medium wedge); the
+                            # bounded convection scheme (vanLeer) is unstable much above 1. 0 = always dt
+                            # NB: with D ~ 1e-14 m2/s the late-time v_d of microns (leakage out of the retention
+                            # zones of the frozen flow) is numerical diffusion: scheme and mesh dependent
+    write_interval=20,      # [s] transient write (and v_d report) interval
     tolerance=1e-8,         # steady when the largest relative change of N per iteration and the residual are below
     max_iterations=20000,
 )
