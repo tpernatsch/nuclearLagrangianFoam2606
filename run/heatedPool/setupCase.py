@@ -2391,7 +2391,9 @@ solution
         "{CLOUD}:rho" cell;       // carrier rho/mu fields owned by the fvOption
         "{CLOUD}:mu"  {'cellPoint' if pp.get('carrier_mu_T', False) else 'cell'};
         rho         cell;
-        U           cellPointWallModified;
+        U           cellPointNoSlip;        // src/myInterpolation: boundary point values zero on no-slip walls,
+                                            // no normal component on the free surface (cellPoint and
+                                            // cellPointWallModified advect parcels through it on a wedge)
         muc         cell;
         DUcDt       cellPoint;
         vort        cell;
@@ -2836,7 +2838,7 @@ maxCo           {fmt(cfg.MAX_CO)};
 maxDeltaT       {fmt(cfg.MAX_DELTA_T)};"""
     libs = "thermoTools regionFaModels faOptions" if shell_patches(cfg) else "thermoTools"
     if stage == "transient" and particles_on(cfg):
-        libs += " nuclearCloudFvOptions"
+        libs += " nuclearCloudFvOptions myInterpolation"
     return f"""
 application     {SOLVER[stage]};
 libs            ({libs});      // wall BCs (not linked by the incompressible solvers){" + the particle cloud" if "nuclear" in libs else ""}
