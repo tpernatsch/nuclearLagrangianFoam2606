@@ -24,6 +24,7 @@ wmake src/nuclear
 wmake src/kinematicCloudFvOptions
 wmake src/nuclearCloudFvOptions
 wmake src/xenonTransfer
+wmake src/myInterpolation
 
 # Solvers and utilities
 wmake applications/solvers/nuclearParcelFoam

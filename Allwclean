@@ -15,6 +15,7 @@ wclean applications/solvers/bubbleFoam
 wclean applications/solvers/msfrParcelFoam
 wclean applications/solvers/nuclearParcelFoam
 
+wclean src/myInterpolation
 wclean src/xenonTransfer
 wclean src/nuclearCloudFvOptions
 wclean src/kinematicCloudFvOptions
