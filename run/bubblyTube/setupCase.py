@@ -6,7 +6,8 @@ vertical tube (curved O-grid, free surface, centred gas injector).
     python3 setupCase.py                     ask the questions (Enter = suggested answer)
     python3 setupCase.py --defaults          no questions, use caseDefaults.py
     python3 setupCase.py --from <file.py>    no questions, replay the caseSettings.py of an earlier case
-    add --force to overwrite existing case directories without asking
+    add --config <file.py> to take the suggested answers from another defaults file
+        (e.g. caseDefaults_deWit.py, the thesis set-up), --force to overwrite existing cases without asking
 
 One case is written per gas flowrate.  Run a case with ./Allrun inside it.
 """
@@ -38,6 +39,12 @@ MESH_LEVELS = {                                          # [dW] Table C.1 cell s
     "medium":    dict(Nc=12, Nr=4, dz=0.002),
     "fine":      dict(Nc=16, Nr=6, dz=0.0015),
     "extrafine": dict(Nc=22, Nr=8, dz=0.3 / 260),
+}
+LDA_RADII_SETS = {
+    # the LDA traverse: 13 points from 1 mm off the axis to 1 mm from the wall (12 mm of traverse -> 13 mm in the liquid)
+    "measured": [round(1e-3 + k * 13e-3 / 12, 7) for k in range(13)],
+    # [dW] Fig. 6.2: 10 points per radial path, refined at the centre and at the wall
+    "thesis": [0.0005, 0.0015, 0.0025, 0.0045, 0.0065, 0.0085, 0.0105, 0.0125, 0.0135, 0.0145],
 }
 TURB_TAGS = {"laminar": "lam", "LaheyKEpsilon": "kEps", "kOmegaSSTSato": "SST", "mixtureKEpsilon": "mixKEps"}
 
@@ -102,7 +109,29 @@ class Case:
             os.chmod(path, 0o755)
 
 
+def orifice_diameter(cfg, Q):
+    """Bubble size at detachment from the orifice: the larger of Tate (static regime, surface tension
+    against buoyancy) and Davidson-Schueler (dynamic regime, inviscid: V = 1.378 Q^1.2 / g^0.6)."""
+    liq = FLUIDS[cfg.LIQUID]
+    drho = liq["rho"] - 1.2
+    d_tate = (6.0 * cfg.INJECTOR_DIAMETER * liq["sigma"] / (drho * G)) ** (1 / 3)
+    V = 1.378 * (Q / 60000.0) ** 1.2 / G ** 0.6
+    d_ds = (6.0 * V / math.pi) ** (1 / 3)
+    return (d_tate, "orifice, Tate (static regime)") if d_tate >= d_ds else (d_ds, "orifice, Davidson-Schueler")
+
+
+def lda_radii(value):
+    """LDA_RADII: a preset name of LDA_RADII_SETS or a list [m]."""
+    if isinstance(value, str):
+        if value not in LDA_RADII_SETS:
+            raise SystemExit(f"LDA_RADII must be a list or one of {list(LDA_RADII_SETS)}")
+        return list(LDA_RADII_SETS[value])
+    return [float(r) for r in value]
+
+
 def bubble_diameter(cfg, Q):
+    if cfg.BUBBLE_DIAMETER == "orifice":
+        return orifice_diameter(cfg, Q)
     if cfg.BUBBLE_DIAMETER != "auto":
         return float(cfg.BUBBLE_DIAMETER), "fixed in config"
     tab = sorted(cfg.BUBBLE_TABLE.items())
@@ -263,6 +292,12 @@ def checks(cfg, d):
         w.append(f"Smallest cell / d_b = {ratio:.2f} < 0.25: far below the bubble size (see README, mesh section).")
     if cfg.LIFT_WALL_DAMPING_CD and cfg.LIFT_WALL_DAMPING_CD * d["db"] > 0.5 * R:
         w.append(f"Lift is damped over Cd*d_b = {1e3*cfg.LIFT_WALL_DAMPING_CD*d['db']:.1f} mm, i.e. over more than half the radius.")
+    if cfg.BUBBLE_DIAMETER == "auto":
+        qs = sorted(cfg.BUBBLE_TABLE)
+        if cfg.LIQUID != "AG40":
+            w.append(f"BUBBLE_DIAMETER = auto uses the thesis table, measured in AG40, for {cfg.LIQUID}.")
+        if not qs[0] <= d["Q_lpm"] <= qs[-1]:
+            w.append(f"Q = {d['Q_lpm']:g} L/min is outside BUBBLE_TABLE ({qs[0]:g}-{qs[-1]:g}): d_b clipped to the end value.")
     if cfg.TURBULENCE == "laminar" and cfg.TURB_DISPERSION:
         w.append("TURBULENCE = laminar: turbulent dispersion scales with k/nut and is therefore zero.")
     if cfg.TURB_DISPERSION == "Burns" and cfg.BURNS_START_TIME >= cfg.END_TIME:
@@ -1409,15 +1444,15 @@ def questionnaire(cfg):
     # ------------------------------------------------------------------ 1
     section(1, N, "Operating conditions")
     cfg.LIQUID = Ask.choice("Liquid?", [
+        ("water", "water                    (rho 998,  mu 1.00 mPa s, sigma 0.073) - LDA experiment"),
         ("AG40", "40 wt% aqueous glycerol  (rho 1100, mu 3.63 mPa s, sigma 0.070) - thesis fluid"),
-        ("water", "water                    (rho 998,  mu 1.00 mPa s, sigma 0.073)"),
     ], cfg.LIQUID)
     qd = cfg.Q_LPM if isinstance(cfg.Q_LPM, (list, tuple)) else [cfg.Q_LPM]
     cfg.Q_LPM = Ask.numbers(
-        "Gas flowrate(s) in L/min. Suggested range 0.1-0.5, format *.* (e.g. 0.3).\n"
-        "   Several values separated by commas give one case each (e.g. 0.1, 0.3, 0.5).",
-        qd, 0.0, 9.9, "L/min", pattern=r"\d\.\d", pattern_hint="*.* (one digit, point, one digit, e.g. 0.3)",
-        soft=(0.1, 0.5))
+        "Gas flowrate(s) in L/min (50 mL/min = 0.05). Suggested range 0.02-0.5, up to 3 decimals (e.g. 0.05).\n"
+        "   Several values separated by commas give one case each (e.g. 0.05, 0.1, 0.3).",
+        qd, 0.001, 9.999, "L/min", pattern=r"\d\.\d{1,3}", pattern_hint="*.*** (e.g. 0.05 or 0.3)",
+        soft=(0.02, 0.5))
     cfg.FLOW_REFERENCE = Ask.choice("In which conditions is the flowrate given?", [
         ("actual", "actual litres at 20 C, 1 atm (as used in the thesis)"),
         ("normal", "normal litres, 0 C, 1 atm (Bronkhorst 'ln/min'; ~7 % more gas mass)"),
@@ -1440,10 +1475,10 @@ def questionnaire(cfg):
             max(cfg.TUBE_HEIGHT, cfg.LIQUID_HEIGHT + 0.05), cfg.LIQUID_HEIGHT + 0.02, 1.5, "m", pattern=r"\d\.\d\d",
             pattern_hint="*.** (e.g. 0.35)", soft=(0.35, 0.60))
     cfg.DOMAIN = Ask.choice("Domain?", [
-        ("3D", "full 3D tube, curved O-grid (allows swirl / meandering; square-core imprint near the injector)"),
         ("wedge", f"axisymmetric {cfg.WEDGE_ANGLE:g} deg wedge (~30x fewer cells, disc-shaped injector; "
                   "steady axisymmetric flow only)"),
-    ], getattr(cfg, "DOMAIN", "3D"))
+        ("3D", "full 3D tube, curved O-grid (allows swirl / meandering; square-core imprint near the injector)"),
+    ], getattr(cfg, "DOMAIN", "wedge"))
     db0 = bubble_diameter(cfg, cfg.Q_LPM[0])[0]
     cfg.MESH_CUSTOM = None
     cfg.MESH_LEVEL = Ask.choice(
@@ -1454,18 +1489,25 @@ def questionnaire(cfg):
 
     # ------------------------------------------------------------------ 3
     section(3, N, "Bubbles")
-    tab = ", ".join(f"{q:g} L/min -> {1e3*bubble_diameter(cfg, q)[0]:.2f} mm" for q in cfg.Q_LPM)
+    def sizes(mode):
+        old, cfg.BUBBLE_DIAMETER = cfg.BUBBLE_DIAMETER, mode
+        txt = ", ".join(f"{q:g} L/min -> {1e3*bubble_diameter(cfg, q)[0]:.2f} mm" for q in cfg.Q_LPM)
+        cfg.BUBBLE_DIAMETER = old
+        return txt
+    cur = cfg.BUBBLE_DIAMETER if cfg.BUBBLE_DIAMETER in ("auto", "orifice") else "fixed"
     src = Ask.choice("Bubble diameter?", [
-        ("auto", f"from the thesis riser measurements (5 -> 8.5 mm for 0.1 -> 0.5 L/min): {tab}"),
-        ("fixed", "one value for all flowrates (you type it)"),
-    ], "auto" if cfg.BUBBLE_DIAMETER == "auto" else "fixed")
+        ("orifice", f"detachment size at the {1e3*cfg.INJECTOR_DIAMETER:g} mm orifice in {cfg.LIQUID} "
+                    f"(Tate / Davidson-Schueler): {sizes('orifice')}"),
+        ("auto", f"thesis riser measurements in AG40 (5 -> 8.5 mm for 0.1 -> 0.5 L/min, clipped outside): {sizes('auto')}"),
+        ("fixed", "one value for all flowrates (you type it, e.g. from imaging)"),
+    ], cur)
     if src == "fixed":
-        dflt = 6.0 if cfg.BUBBLE_DIAMETER == "auto" else round(1e3 * cfg.BUBBLE_DIAMETER, 1)
-        cfg.BUBBLE_DIAMETER = 1e-6 * round(1e3 * Ask.number(
-            "Bubble diameter in mm, format *.* (e.g. 6.5). Tomiyama lift changes sign at ~6.3 mm (AG40) / ~5.8 mm (water).",
-            dflt, 0.5, 20.0, "mm", pattern=r"\d{1,2}\.\d", pattern_hint="*.* (e.g. 6.5)", soft=(1.0, 10.0)))
+        dflt = round(1e3 * cfg.BUBBLE_DIAMETER, 2) if cur == "fixed" else round(1e3 * bubble_diameter(cfg, cfg.Q_LPM[0])[0], 2)
+        cfg.BUBBLE_DIAMETER = round(1e-3 * Ask.number(
+            "Bubble diameter in mm, format *.* or *.** (e.g. 3.5). Tomiyama lift changes sign at ~6.3 mm (AG40) / ~5.8 mm (water).",
+            dflt, 0.5, 20.0, "mm", pattern=r"\d{1,2}\.\d{1,2}", pattern_hint="*.* (e.g. 3.5)", soft=(1.0, 10.0)), 7)
     else:
-        cfg.BUBBLE_DIAMETER = "auto"
+        cfg.BUBBLE_DIAMETER = src
     cfg.DIAMETER_MODEL = Ask.choice("Bubble size model?", [
         ("isothermal", "isothermal: grows with the hydrostatic pressure drop (~3 %) - thesis"),
         ("constant", "constant"),
@@ -1523,13 +1565,29 @@ def questionnaire(cfg):
         "   Each plane gets LDA-point probes, mean profiles and the surface-averaged void fraction.\n"
         f"   Allowed 0.02-{zmax:.2f} m (above the injector, below the free surface).",
         cfg.LDA_HEIGHTS, 0.02, zmax, "m", pattern=r"0\.\d{1,3}", pattern_hint="0.** (e.g. 0.15)")
+    mm = lambda rs: ", ".join(f"{1e3*r:.2f}" for r in rs)
+    cur = next((k for k, v in LDA_RADII_SETS.items() if [round(r, 7) for r in cfg.LDA_RADII] == v), "custom")
+    rset = Ask.choice("LDA radial positions?", [
+        ("measured", f"as the LDA traverse: 13 points, 1 mm from the axis to 1 mm from the wall [mm]: "
+                     f"{mm(LDA_RADII_SETS['measured'])}"),
+        ("thesis", f"thesis, 10 points refined at the centre and the wall [mm]: {mm(LDA_RADII_SETS['thesis'])}"),
+        ("custom", "type the radii"),
+    ], cur)
+    if rset == "custom":
+        R = cfg.TUBE_DIAMETER / 2
+        cfg.LDA_RADII = [round(1e-3 * r, 7) for r in Ask.numbers(
+            "LDA radii in mm, separated by spaces or commas, or a range start:end:step (e.g. 1:14:1).",
+            [round(1e3 * r, 3) for r in cfg.LDA_RADII], 0.0, 1e3 * R - 0.01, "mm")]
+    else:
+        cfg.LDA_RADII = list(LDA_RADII_SETS[rset])
+    n = len(cfg.LDA_RADII)
     if is_wedge(cfg):
-        print("\n   Wedge: the LDA points (thesis radii, 0.5-14.5 mm) lie on one radial path, in the wedge mid plane.")
+        print(f"\n   Wedge: the {n} LDA points lie on one radial path, in the wedge mid plane.")
         cfg.LDA_ANGLES = [0]
     else:
         layout = Ask.choice("LDA points on each plane?", [
-            ("8", "thesis radii (10 per path, 0.5-14.5 mm) on 8 radial paths (every 45 deg) = 80 points/plane"),
-            ("4", "thesis radii on 4 radial paths (every 90 deg) = 40 points/plane (smaller files)"),
+            ("8", f"{n} radii on 8 radial paths (every 45 deg) = {8*n} points/plane"),
+            ("4", f"{n} radii on 4 radial paths (every 90 deg) = {4*n} points/plane (smaller files)"),
             ("0", "no LDA-point probes (mean profiles and plane averages only)"),
         ], "8" if len(cfg.LDA_ANGLES) == 8 else ("4" if len(cfg.LDA_ANGLES) > 1 else "0"))
         cfg.LDA_ANGLES = {"8": [0, 45, 90, 135, 180, 225, 270, 315], "4": [0, 90, 180, 270], "0": []}[layout]
@@ -1541,7 +1599,7 @@ def questionnaire(cfg):
                                    min(cfg.AVERAGE_START, cfg.END_TIME / 2), 0.0, cfg.END_TIME - 0.5, "s")
     ncpu = os.cpu_count() or 1
     cells = cell_count(cfg, dict(MESH_LEVELS[cfg.MESH_LEVEL]))
-    sugg = max(1, min(cfg.N_PROCS, ncpu, cells // 5000))          # >= ~5000 cells per processor
+    sugg = max(1, min(max(cfg.N_PROCS, 8), ncpu, cells // 5000))  # >= ~5000 cells per processor
     cfg.N_PROCS = int(Ask.number(f"Number of processors (this machine has {ncpu}; thesis: 16; "
                                  f"{cells/1000:.1f} k cells -> suggested {sugg}).",
                                  sugg, 1, 1024, pattern=r"\d+", pattern_hint="an integer"))
@@ -1631,7 +1689,8 @@ def print_overview(cfg):
         ("forces", f"drag {cfg.DRAG}, lift {cfg.LIFT} (damping {cfg.LIFT_WALL_DAMPING_CD}), "
                    f"wall lub. {cfg.WALL_LUBRICATION}, TD {cfg.TURB_DISPERSION}"
                    + (f" (Ctd {cfg.TD_CTD})" if cfg.TURB_DISPERSION else "")),
-        ("LDA heights", f"{cfg.LDA_HEIGHTS} m, {len(cfg.LDA_ANGLES)} radial paths"),
+        ("LDA heights", f"{cfg.LDA_HEIGHTS} m, {len(cfg.LDA_ANGLES)} radial paths x {len(cfg.LDA_RADII)} radii "
+                        f"({1e3*min(cfg.LDA_RADII):.2f}-{1e3*max(cfg.LDA_RADII):.2f} mm)" if cfg.LDA_RADII else f"{cfg.LDA_HEIGHTS} m"),
         ("run", f"{cfg.END_TIME} s, averaging from {cfg.AVERAGE_START} s, {cfg.N_PROCS} processors"),
         ("output", f"time folder every {cfg.WRITE_INTERVAL:g} s, keep "
                    + (f"last {cfg.PURGE_WRITE}" if getattr(cfg, "PURGE_WRITE", 0) else "all")
@@ -1651,20 +1710,36 @@ def main():
         src = os.path.abspath(argv[argv.index("--from") + 1])
         cfg, interactive, note = load_config(src), False, f"replayed from {src}"
     else:
-        cfg = load_config(os.path.join(HERE, "caseDefaults.py"))
+        dfile = os.path.abspath(argv[argv.index("--config") + 1]) if "--config" in argv else os.path.join(HERE, "caseDefaults.py")
+        if not os.path.isfile(dfile):
+            raise SystemExit(f"{dfile}: no such defaults file")
+        cfg = load_config(dfile)
         interactive = "--defaults" not in argv
-        note = "questionnaire" if interactive else "caseDefaults.py"
-    if not isinstance(cfg.Q_LPM, (list, tuple)):
-        cfg.Q_LPM = [cfg.Q_LPM]
-    cfg.DOMAIN = getattr(cfg, "DOMAIN", "3D")          # settings files written before the wedge option
-    cfg.WEDGE_ANGLE = getattr(cfg, "WEDGE_ANGLE", 5.0)
-    cfg.TOP_BOUNDARY = getattr(cfg, "TOP_BOUNDARY", "freeSurface")
-
+        note = ("questionnaire, defaults " if interactive else "") + os.path.basename(dfile)
+    normalise(cfg)
     if interactive:
         questionnaire(cfg)
         print_overview(cfg)
         if not Ask.yes("\nCreate the case(s)?", True):
             raise SystemExit("nothing written")
+    validate(cfg)
+    base = cfg.OUTPUT_DIR if os.path.isabs(cfg.OUTPUT_DIR) else os.path.join(HERE, cfg.OUTPUT_DIR)
+    for Q in cfg.Q_LPM:
+        write_case(cfg, Q, base, note, force=force, interactive=interactive)
+
+
+def normalise(cfg):
+    """Fill in what older settings files lack and expand presets (before the questionnaire)."""
+    if not isinstance(cfg.Q_LPM, (list, tuple)):
+        cfg.Q_LPM = [cfg.Q_LPM]
+    cfg.LDA_RADII = lda_radii(cfg.LDA_RADII)          # preset name -> list [m] (saved as a list)
+    cfg.DOMAIN = getattr(cfg, "DOMAIN", "3D")          # settings files written before the wedge option
+    cfg.WEDGE_ANGLE = getattr(cfg, "WEDGE_ANGLE", 5.0)
+    cfg.TOP_BOUNDARY = getattr(cfg, "TOP_BOUNDARY", "freeSurface")
+
+
+def validate(cfg):
+    """Checks and derived settings before writing (after the questionnaire)."""
     if cfg.DOMAIN not in ("3D", "wedge"):
         raise SystemExit('DOMAIN must be "3D" or "wedge"')
     cfg.LDA_ANGLES = lda_angles(cfg)                    # one path in a wedge (also saved in caseSettings.py)
@@ -1677,33 +1752,36 @@ def main():
         raise SystemExit(f"LIQUID must be one of {list(FLUIDS)}")
     if not cfg.MESH_CUSTOM and cfg.MESH_LEVEL not in MESH_LEVELS:
         raise SystemExit(f"MESH_LEVEL must be one of {list(MESH_LEVELS)}")
-    base = cfg.OUTPUT_DIR if os.path.isabs(cfg.OUTPUT_DIR) else os.path.join(HERE, cfg.OUTPUT_DIR)
 
-    for Q in cfg.Q_LPM:
-        d = derive(cfg, Q)
-        name = cfg.CASE_NAME.format(Q=f"{Q:g}", db=f"{1e3*d['db']:.3g}mm",
-                                    turb=TURB_TAGS.get(cfg.TURBULENCE, cfg.TURBULENCE),
-                                    mesh=(cfg.MESH_LEVEL if not cfg.MESH_CUSTOM else "custom") + ("Wedge" if is_wedge(cfg) else ""))
-        root = os.path.join(base, name)
-        if os.path.exists(root):
-            if not (force or (interactive and Ask.yes(f"\n{root} exists. Overwrite?", False))):
-                print(f"[skip] {root}")
-                continue
-            shutil.rmtree(root)
-        os.makedirs(root)
-        c = Case(root)
-        warnings = checks(cfg, d)
-        write_mesh(c, cfg, d)
-        write_fields(c, cfg, d)
-        write_constant(c, cfg, d)
-        write_system(c, cfg, d)
-        write_scripts(c, cfg, d)
-        one = types.SimpleNamespace(**vars(cfg))
-        one.Q_LPM = [Q]
-        save_config(one, os.path.join(root, "caseSettings.py"), note)
-        lines = write_summary(c, cfg, d, warnings, note)
+
+def write_case(cfg, Q, base, note, force=False, interactive=False, quiet=False):
+    """Write the case for flowrate Q into base/<CASE_NAME>. Returns its path (None if skipped)."""
+    d = derive(cfg, Q)
+    name = cfg.CASE_NAME.format(Q=f"{Q:g}", db=f"{1e3*d['db']:.3g}mm",
+                                turb=TURB_TAGS.get(cfg.TURBULENCE, cfg.TURBULENCE),
+                                mesh=(cfg.MESH_LEVEL if not cfg.MESH_CUSTOM else "custom") + ("Wedge" if is_wedge(cfg) else ""))
+    root = os.path.join(base, name)
+    if os.path.exists(root):
+        if not (force or (interactive and Ask.yes(f"\n{root} exists. Overwrite?", False))):
+            print(f"[skip] {root}")
+            return None
+        shutil.rmtree(root)
+    os.makedirs(root)
+    c = Case(root)
+    warnings = checks(cfg, d)
+    write_mesh(c, cfg, d)
+    write_fields(c, cfg, d)
+    write_constant(c, cfg, d)
+    write_system(c, cfg, d)
+    write_scripts(c, cfg, d)
+    one = types.SimpleNamespace(**vars(cfg))
+    one.Q_LPM = [Q]
+    save_config(one, os.path.join(root, "caseSettings.py"), note)
+    lines = write_summary(c, cfg, d, warnings, note)
+    if not quiet:
         print(f"\n=== {root}")
         print("\n".join(lines))
+    return root
 
 
 if __name__ == "__main__":

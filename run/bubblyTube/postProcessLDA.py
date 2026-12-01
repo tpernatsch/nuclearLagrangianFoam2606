@@ -175,15 +175,18 @@ def lda_flow(radii, angles_deg, W, R):
     dth = np.empty(na)
     for k in range(na):       # periodic central differences
         dth[k] = 0.5 * ((th[(k + 1) % na] - th[k - 1]) % (2 * np.pi))
+    if na == 1:               # one path (wedge): axisymmetric
+        dth[0] = 2 * np.pi
+    trapz = getattr(np, "trapezoid", None) or np.trapz     # numpy < 2.0 has only trapz
     r_fine = np.linspace(0, R, 2001)
     Qd = Qu = Ad = 0.0
     for k in range(na):
         rk = np.concatenate(([0.0], radii, [R]))
         wk = np.concatenate(([W[k, 0]], W[k], [0.0]))
         w = pchip(rk, wk, r_fine)
-        Qd += dth[k] * np.trapezoid(np.minimum(w, 0) * r_fine, r_fine)
-        Qu += dth[k] * np.trapezoid(np.maximum(w, 0) * r_fine, r_fine)
-        Ad += dth[k] * np.trapezoid((w < 0) * r_fine, r_fine)
+        Qd += dth[k] * trapz(np.minimum(w, 0) * r_fine, r_fine)
+        Qu += dth[k] * trapz(np.maximum(w, 0) * r_fine, r_fine)
+        Ad += dth[k] * trapz((w < 0) * r_fine, r_fine)
     return Qd, Qu, Ad
 
 
@@ -204,6 +207,7 @@ def main():
     A = math.pi * R * R
     Z, AN, RA = cfg.LDA_HEIGHTS, cfg.LDA_ANGLES, cfg.LDA_RADII
     nz, na, nr = len(Z), len(AN), len(RA)
+    frac = getattr(cfg, "WEDGE_ANGLE", 360.0) / 360.0 if getattr(cfg, "DOMAIN", "3D") == "wedge" else 1.0
 
     # ---- probes
     Wmean = np.full((nz, na, nr), np.nan)
@@ -245,8 +249,8 @@ def main():
         t, v = read_dat(os.path.join(pp, f"meanVoidZ{iz}"), "surfaceFieldValue.dat")
         vm = v[-1, 0] if t is not None else float("nan")
         t, v = read_dat(os.path.join(pp, f"flowZ{iz}"), "surfaceFieldValue.dat")
-        if t is not None:
-            Qd, Qu, Ad = v[-1, 0], v[-1, 1], v[-1, 2]
+        if t is not None:      # a wedge integrates over WEDGE_ANGLE only: scale to the full tube
+            Qd, Qu, Ad = (v[-1, k] / frac for k in range(3))
         else:
             Qd = Qu = Ad = float("nan")
         Au = A - Ad

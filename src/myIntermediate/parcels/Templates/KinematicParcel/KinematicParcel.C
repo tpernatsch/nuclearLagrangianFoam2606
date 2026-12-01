@@ -31,6 +31,7 @@ License
 #include "integrationScheme.H"
 #include "meshTools.H"
 #include "cloudSolution.H"
+#include "Map.H"
 
 // * * * * * * * * * * * * * * Static Data Members * * * * * * * * * * * * * //
 
@@ -354,18 +355,42 @@ bool Foam::KinematicParcel<ParcelType>::move
     label nSubCycles = 0;
     const label maxSubCycles = 1000;
 
+    // Persistent (this processor, this run) count of how many separate
+    // timesteps each parcel has needed forcing by the sub-cycle cap above,
+    // keyed by origId(). A parcel that keeps needing forcing timestep after
+    // timestep indicates genuinely corrupted tracking state (e.g. the
+    // negative stepFraction values seen in practice) rather than a one-off,
+    // so it is removed outright rather than left to accumulate further bad
+    // state indefinitely.
+    static Map<label> nTimesStuck;
+    const label maxTimesStuck = 3;
+
     while (ttd.keepParticle && !ttd.switchProcessor && p.stepFraction() < 1)
     {
         if (++nSubCycles > maxSubCycles)
         {
+            const label nStuck = ++nTimesStuck(p.origId(), 0);
+
+            if (nStuck >= maxTimesStuck)
+            {
+                WarningInFunction
+                    << "Parcel " << p.origId() << " stuck after "
+                    << maxSubCycles << " sub-cycles for the " << nStuck
+                    << "th time (position " << p.position() << ", cell "
+                    << p.cell() << ", mass " << p.mass() << "). Removing "
+                    << "this parcel from the simulation." << endl;
+                ttd.keepParticle = false;
+                break;
+            }
+
             WarningInFunction
-                << "Parcel stuck after " << maxSubCycles << " sub-cycles at "
-                << "position " << p.position() << " in cell " << p.cell()
-                << " (stepFraction=" << p.stepFraction()
-                << ", cellLengthScale="
-                << cellLengthScale[p.cell()] << "). "
-                << "Forcing completion of this timestep for this parcel."
-                << endl;
+                << "Parcel " << p.origId() << " stuck after " << maxSubCycles
+                << " sub-cycles at position " << p.position() << " in cell "
+                << p.cell() << " (stepFraction=" << p.stepFraction()
+                << ", cellLengthScale=" << cellLengthScale[p.cell()]
+                << "). Forcing completion of this timestep for this parcel ("
+                << nStuck << " of " << maxTimesStuck
+                << " allowed before removal)." << endl;
             p.stepFraction() = 1;
             break;
         }
