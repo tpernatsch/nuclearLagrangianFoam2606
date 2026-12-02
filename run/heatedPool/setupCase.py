@@ -3418,96 +3418,6 @@ def section(i, n, title):
     print(f"\n{'=' * 78}\n [{i}/{n}] {title}\n{'=' * 78}")
 
 
-def ask_gas_h(cfg, old, spec, allow_auto, share=None):
-    """Gas side: Ta, emissivity and h (calibrated 'auto', a value, or shared with another patch)."""
-    opts = []
-    if share:
-        opts.append((share, f"same gas as {share} (its h and Ta)"))
-    if allow_auto:
-        opts.append(("auto", "unknown: calibrate h so the energy balance gives a measured temperature"))
-    opts.append(("value", "known: type it in"))
-    h0 = old.get("h", opts[0][0])
-    how = Ask.choice("   gas-side heat transfer coefficient h?", opts,
-                     h0 if h0 in [o[0] for o in opts] else "value")
-    if how == share:
-        spec["h"] = share
-        spec["emissivity"] = Ask.number("   emissivity of the outer surface (0 = no radiation)",
-                                        old.get("emissivity", cfg.CLADDING["emissivity"]), 0, 1)
-        return
-    spec["Ta"] = Ask.number("   gas / surroundings temperature Ta", old.get("Ta", 573.15), 200, 3000, "K")
-    spec["emissivity"] = Ask.number("   emissivity of the outer surface (0 = no radiation)",
-                                    old.get("emissivity", cfg.CLADDING["emissivity"]), 0, 1)
-    if how == "auto":
-        spec["h"] = "auto"
-        targets = [("liquid", "in the liquid (mean of the thermocouples)")]
-        if cfg.GEOMETRY == "A":
-            targets.append(("innerWall", "on the axis inside the inner cladding ring (= inner-wall T + ring offset)"))
-        targets += [("wall", "on the cladding, liquid side"),
-                    ("surface", "on the cladding outer surface (gas side)")]
-        t0 = old.get("target", "liquid")
-        spec["target"] = Ask.choice("   where is the measured temperature?", targets,
-                                    t0 if t0 in [t for t, _ in targets] else "liquid")
-        spec["T_target"] = Ask.number("   measured (mean) temperature", old.get("T_target", 946.15), 250, 3000, "K")
-        if spec["target"] in ("liquid", "innerWall"):
-            col = "Tavg" if spec["target"] == "liquid" else "T_innerWall"
-            spec["dT_internal"] = Ask.number(
-                f"   {col} - Tw_loss (0 on the first run; then read it from\n"
-                "   postProcessing/heatBalance_*.dat and regenerate)", old.get("dT_internal", 0.0), -500, 500, "K")
-    else:
-        h0 = old.get("h", 300.0)
-        spec["h"] = Ask.number("   heat transfer coefficient h", 300.0 if isinstance(h0, str) else h0, 0, 1e6,
-                               "W/m2/K", soft=(1, 1e4))
-
-
-def ask_thermal(cfg, patch, label, allowed, allow_auto=False, share=None):
-    old = dict(cfg.THERMAL_BC.get(patch, {"mode": "adiabatic"}))
-    opts = [(k, v) for k, v in (
-        ("split", "heat split by flux ratios (HEAT_SPLIT), side wall with the reference shape; level from LEVEL_PIN"),
-        ("cladding", "Hastelloy cladding with heat generation (coded BC): conduction to a measured outer T, "
-                     "or to the gas"),
-        ("ring", "A inner ring: its own heat flows into the salt (or impose the axis thermocouples)"),
-        ("coefficient", "layers + gas h + radiation (externalWallHeatFluxTemperature, no cladding generation)"),
-        ("balance", "constant flux that removes all generated heat not lost elsewhere"),
-        ("adiabatic", "adiabatic (zero gradient)"),
-        ("relative", "heat flux = ratio x the mean heat flux through the outer wall (updated every iteration)"),
-        ("flux", "fixed heat-loss flux q [W/m2]")) if k in allowed]
-    mode = Ask.choice(f"{label}: thermal condition?", opts, old["mode"] if old["mode"] in allowed else allowed[0])
-    spec = dict(mode=mode)
-    if mode == "flux":
-        spec["q_loss"] = Ask.number("   heat-loss flux, positive = heat leaving the liquid",
-                                    old.get("q_loss", 1000.0), -1e7, 1e7, "W/m2")
-    elif mode == "relative":
-        spec["of"] = "outerWall"
-        spec["ratio"] = Ask.number("   mean heat flux here / mean heat flux through the outer wall",
-                                   old.get("ratio", 0.34 if patch == "bottom" else 0.17), 0, 100)
-    elif mode == "ring":
-        spec["impose_tc"] = Ask.yes("   impose the axis thermocouple profile on the inner wall (instead of using\n"
-                                    "   the thermocouples to validate)?", old.get("impose_tc", False))
-    elif mode == "cladding":
-        has_tc = "outer" in (cfg.THERMOCOUPLES.get(cfg.GEOMETRY) or {}) and patch in ("outerWall", "bottom")
-        outside = "gas"
-        if has_tc:
-            outside = Ask.choice("   outside of the cladding?", [
-                ("measured", "thermocouple profile on the outer surface (THERMOCOUPLES)"),
-                ("gas", "gas convection + radiation"),
-            ], old.get("outside", "measured"))
-        spec["outside"] = outside
-        if outside == "gas":
-            ask_gas_h(cfg, old, spec, allow_auto, share)
-    elif mode == "coefficient":
-        lay = old.get("layers")
-        if lay == "cladding" or not lay:
-            lay = cladding_layers(cfg, patch) if patch != "freeSurface" else [(1.0e-3, cfg.CLADDING["k"])]
-        t = Ask.number("   cladding thickness (0 = no cladding)", 1e3 * lay[0][0], 0, 100, "mm")
-        if t > 0:
-            kc = Ask.number("   cladding thermal conductivity", lay[0][1], 1e-3, 1000, "W/m/K")
-            spec["layers"] = [(1e-3 * t, kc)] + lay[1:]
-        else:
-            spec["layers"] = []
-        ask_gas_h(cfg, old, spec, allow_auto, share)
-    cfg.THERMAL_BC[patch] = spec
-
-
 def mesh_rows(cfg):
     rows = []
     keep = cfg.MESH_LEVEL
@@ -3521,10 +3431,12 @@ def mesh_rows(cfg):
 
 
 def questionnaire(cfg):
-    N = 8
-    cfg.THERMAL_BC ={k: dict(v) for k, v in cfg.THERMAL_BC.items()}
+    """Asks only geometry, mesh, transient end time / writes and cores; the rest comes from caseDefaults.py
+    (edit it there). The full questionnaire of the earlier versions is in the git history."""
+    N = 4
+    cfg.THERMAL_BC = {k: dict(v) for k, v in cfg.THERMAL_BC.items()}
     print("\nHeated-pool case set-up (OpenFOAM v2606, buoyantBoussinesq{Simple,Pimple}Foam, laminar)")
-    print("Press Enter to accept the suggested answer.  Liquid properties are placeholders in caseDefaults.py.")
+    print("Press Enter to accept the suggested answer. Everything not asked comes from caseDefaults.py.")
 
     section(1, N, "Geometry")
     cfg.GEOMETRY = Ask.choice("Which geometry?", [
@@ -3535,156 +3447,43 @@ def questionnaire(cfg):
     apply_geometry_preset(cfg)
     cfg.THERMAL_BC = {p: pick_geometry(cfg, v) for p, v in cfg.THERMAL_BC.items()}
 
-    section(2, N, "Thermal boundaries (Hastelloy cladding on the walls, free surface adiabatic)")
-    ask_thermal(cfg, "outerWall", "Outer (side) wall", ["split", "cladding", "coefficient", "balance", "flux", "adiabatic"],
-                allow_auto=True)
-    if cfg.GEOMETRY == "A":
-        print("\n   Inner wall: the inner ring is closed inside, so its own heat (2 W/g) can only flow into")
-        print("   the salt: mode ring. The axis thermocouples then validate the model (or impose them).")
-        ask_thermal(cfg, "innerWall", "Inner wall", ["ring", "adiabatic", "coefficient", "flux"])
-    print("\n   Bottom: 5 mm Hastelloy plate with its own heat, losing to the same gas as the outer wall")
-    print("   (mode cladding, h shared with outerWall).")
-    ask_thermal(cfg, "bottom", "Bottom", ["relative", "split", "cladding", "adiabatic", "flux", "coefficient"], share="outerWall")
-    ask_thermal(cfg, "freeSurface", "Free surface", ["relative", "split", "adiabatic", "coefficient", "flux"])
-
-    section(3, N, "Mesh")
-    cfg.BOUNDARY_LAYER = Ask.yes("\nRefine the mesh towards the walls (boundary layer)?", cfg.BOUNDARY_LAYER)
-    if cfg.BOUNDARY_LAYER:
-        scaled = getattr(cfg, "BL_SCALE_WITH_LEVEL", False)
-        cfg.BL_FIRST_CELL = 1e-6 * Ask.number("   first-cell thickness" + (" at the medium level (scaled with the level)"
-                                                                         if scaled else ""),
-                                              1e6 * cfg.BL_FIRST_CELL, 1, 200, "um", soft=(10, 80))
+    section(2, N, "Mesh")
     cfg.MESH_TYPE = Ask.choice("Mesh type?", [
         ("3D", "full 3D mesh"),
-        ("wedge", f"axisymmetric wedge ({getattr(cfg, 'WEDGE_ANGLE', 5.0):g} deg, one cell around): same steady "
+        ("wedge", f"2D axisymmetric wedge ({getattr(cfg, 'WEDGE_ANGLE', 5.0):g} deg, one cell around): same steady "
                   "results, ~100x fewer cells"),
     ], getattr(cfg, "MESH_TYPE", "3D"))
-    if cfg.MESH_TYPE == "wedge":
-        cfg.WEDGE_ANGLE = Ask.number("   wedge angle", getattr(cfg, "WEDGE_ANGLE", 5.0), 1, 10, "deg")
     cfg.MESH_LEVEL = Ask.choice("Mesh level?", mesh_rows(cfg), cfg.MESH_LEVEL)
 
-    section(4, N, "Heat source and initial temperature")
-    cfg.SALT_POWER = Ask.number("Specific heat generation in the salt (x salt mass)", cfg.SALT_POWER, 0, 1e4, "W/g")
-    vis = dict(cfg.VISCOSITY)
-    vis["model"] = Ask.choice("Salt viscosity?", [
-        ("arrhenius", f"temperature dependent: mu = {vis.get('mu0', 0.307e-3):g} Pa s * exp({vis.get('Ea', 21138):g}/(R T))"),
-        ("constant", f"constant MU = {cfg.MU:g} Pa s"),
-    ], vis.get("model", "arrhenius"))
-    cfg.VISCOSITY = vis
-    target = cfg.THERMAL_BC["outerWall"].get("T_target") if cfg.THERMAL_BC["outerWall"].get("h") == "auto" else None
-    cfg.T_INIT = Ask.number("Initial temperature", target or cfg.T_INIT, 250, 2500, "K")
-    cfg.T_REF = Ask.number("Boussinesq reference temperature TRef (~ expected mean)", target or cfg.T_INIT, 250, 2500, "K")
-
-    section(5, N, "Radiation inside the liquid")
-    r = dict(cfg.RADIATION)
-    r["model"] = Ask.choice("Radiative transfer through the liquid?", [
-        ("none", "off (opaque liquid, or radiation folded into k)"),
-        ("P1", "P1: one diffusion equation, cheap; good when optically thick (a*L >> 1)"),
-        ("fvDOM", "fvDOM: discrete ordinates, accurate at any optical thickness, ~10x the cost"),
-    ], r.get("model", "none"))
-    if r["model"] != "none":
-        r["absorption"] = Ask.number("   grey absorption coefficient of the liquid", r.get("absorption", 100.0),
-                                     1e-3, 1e7, "1/m")
-        eps = dict(r.get("emissivity", {}))
-        for p in patches(cfg):
-            eps[p] = Ask.number(f"   emissivity of {p} as seen from the liquid", eps.get(p, 0.8), 0, 1)
-        r["emissivity"] = eps
-    cfg.RADIATION = r
-
-    section(6, N, "Run control")
-    cfg.RUN_MODE = Ask.choice("Solution strategy?", [
-        ("steadyThenTransient", "steady SIMPLE to converge, then a short PIMPLE run to check the flow stays steady"),
-        ("steady", "steady only (buoyantBoussinesqSimpleFoam)"),
-        ("transient", "transient only (buoyantBoussinesqPimpleFoam), e.g. for a heat-up history"),
-    ], cfg.RUN_MODE)
-    if cfg.RUN_MODE != "transient":
-        cfg.STEADY_ITERATIONS = int(Ask.number("SIMPLE iterations", cfg.STEADY_ITERATIONS, 10, 1e6))
-    if cfg.RUN_MODE != "steady":
-        d = derive(cfg)
-        if cfg.RUN_MODE == "transient" and d["tau"]:
-            print(f"\n   thermal time constant ~ {d['tau']:.0f} s: a cold start needs ~{3 * d['tau']:.0f}-{5 * d['tau']:.0f} s")
+    section(3, N, "Transient stage")
+    if cfg.RUN_MODE == "steady":
+        print("\n   RUN_MODE steady (caseDefaults.py): no transient stage")
+    else:
         cfg.TRANSIENT_END_TIME = Ask.number("Transient end time", cfg.TRANSIENT_END_TIME, 0.01, 1e7, "s")
         n_writes = max(1, round(cfg.TRANSIENT_END_TIME / cfg.TRANSIENT_WRITE_INTERVAL))
         n_writes = int(Ask.number("   number of write times over the transient stage", n_writes, 1, 10000))
         cfg.TRANSIENT_WRITE_INTERVAL = cfg.TRANSIENT_END_TIME / n_writes
-    cur = getattr(cfg, "INITIAL_FIELDS", None) or ""
-    a = Ask._read(f"\nStart from the fields of a finished case with the same mesh? "
-                  f"path relative to {os.path.basename(HERE)}/, '-' for none [{cur or 'none'}]: ")
-    cfg.INITIAL_FIELDS = None if a == "-" else (a or cur or None)
 
-    section(7, N, "Lagrangian fission-product particles (transient stage)")
+    # not asked: consistency of the defaults with the answers above
+    target = cfg.THERMAL_BC["outerWall"].get("T_target") if cfg.THERMAL_BC["outerWall"].get("h") == "auto" else None
+    if target:
+        cfg.T_INIT = cfg.T_REF = target
     pp = dict(cfg.PARTICLES)
     if cfg.RUN_MODE == "steady":
-        print("\n   steady run: no particles (they need the transient stage)")
-        pp["enabled"] = False
-    else:
-        pp["enabled"] = Ask.yes("\nTrack a one-way coupled particle cloud (nuclearCloudSourceSingle)?", pp["enabled"])
-    if pp["enabled"]:
-        while True:
-            a = Ask._read(f"\n   particle diameters [m], comma separated "
-                          f"[{', '.join(f'{x:g}' for x in pp['diameters'])}]: ")
-            if not a:
-                break
-            try:
-                ds = [float(x) for x in a.replace(";", ",").split(",") if x.strip()]
-            except ValueError:
-                print("   ! numbers only, e.g. 1e-9, 1e-8, 1e-7")
-                continue
-            if ds and all(1e-10 <= x <= 1e-3 for x in ds):
-                pp["diameters"] = ds
-                break
-            print("   ! diameters must lie between 1e-10 and 1e-3 m")
-        pp["n_per_injection"] = int(Ask.number("   parcels per injector (one injector per diameter)",
-                                               pp["n_per_injection"], 1, 1e7))
-        pp["injection"] = Ask.choice("   where are the particles released?", [
-            ("domain", "random points in the whole liquid (manualInjection: exact number, gradual release possible)"),
-            ("central", f"random points in a central region ({100 * pp.get('margin', 0.25):g} % margin to every surface)"),
-            ("cellZone", "cellZoneInjection over the whole liquid (all at SOI, number ~ per cell volume)"),
-        ], pp.get("injection", "domain"))
-        pp["SOI"] = Ask.number("   release start after the start of the transient stage", pp["SOI"], 1e-6,
-                               cfg.TRANSIENT_END_TIME, "s")
-        pp["release_duration"] = Ask.number("   release duration (0 = all at once)",
-                                            pp.get("release_duration", 0) or 0, 0,
-                                            cfg.TRANSIENT_END_TIME - pp["SOI"], "s")
+        pp["enabled"] = False           # particles need the transient stage
+    pp["SOI"] = min(pp["SOI"], cfg.TRANSIENT_END_TIME)
     cfg.PARTICLES = pp
-    eu = dict(getattr(cfg, "EULERIAN", None) or {"enabled": False, "max_diameter": 2e-5, "drift": True, "inertia": True,
-                                                   "tolerance": 1e-8, "max_iterations": 20000})
-    if pp["enabled"]:
-        n_eu = sum(d <= eu.get("max_diameter", 2e-5) for d in pp["diameters"])
-        if pp.get("walls") != "stick" or not n_eu:
-            print("\n   Eulerian concentration: not available (needs walls 'stick' and a diameter up to "
-                  f"{eu.get('max_diameter', 2e-5):g} m)")
-            eu["enabled"] = False
-        else:
-            eu["enabled"] = Ask.yes(f"\nAfter the Lagrangian run, solve the Eulerian concentration "
-                                    f"(particleConcentrationFoam on the final flow) for the {n_eu} size(s) up to "
-                                    f"{eu.get('max_diameter', 2e-5):g} m?", eu.get("enabled", True))
-            if eu["enabled"]:
-                eu["drift"] = Ask.yes("   with the settling + inertial drift of the particles "
-                                      "(local equilibrium; needed above ~100 nm)?", eu.get("drift", True))
-    else:
+    eu = dict(getattr(cfg, "EULERIAN", None) or {"enabled": False})
+    eu_max = eu.get("max_diameter", 2e-5)
+    if not pp["enabled"] or pp.get("walls") != "stick" or not any(x <= eu_max for x in pp["diameters"]):
         eu["enabled"] = False
     cfg.EULERIAN = eu
 
-    section(8, N, "Parallel run")
-    # suggestion: a wedge has a few thousand cells - serial for the flow alone; with particles the parcel
-    # tracking dominates and is split over the processors as well
-    wedge, parts = cfg.MESH_TYPE == "wedge", bool(cfg.PARTICLES.get("enabled"))
-    suggest = 1 if (wedge and not parts) else cfg.N_PROCS
-    if wedge:
-        print(f"\n   wedge: ~{derive(cfg)['mesh']['cells']:,} cells -> "
-              + ("the parcel tracking dominates: a few processors help" if parts
-                 else "serial is fastest for the flow alone"))
-    cl = dict(getattr(cfg, "CLUSTER", None) or {"enabled": False, "ntasks": 64, "account": "", "extra": []})
-    cl["enabled"] = Ask.yes("\nRun on a SLURM cluster (writes Allrun.slurm for sbatch instead of Allrun)?",
-                            bool(cl.get("enabled")))
-    if cl["enabled"]:
-        cl["ntasks"] = int(Ask.number("   MPI tasks (#SBATCH -n)", suggest if wedge else cl.get("ntasks", 64), 1, 100000))
-        a = Ask._read(f"   account (#SBATCH -A), '-' for none [{cl.get('account') or 'none'}]: ")
-        cl["account"] = "" if a == "-" else (a or cl.get("account", ""))
-        cfg.N_PROCS = cl["ntasks"]
-    else:
-        cfg.N_PROCS = int(Ask.number("Processors", suggest, 1, 1024))
+    section(4, N, "Parallel run (SLURM: writes Allrun.slurm for sbatch)")
+    cl = dict(getattr(cfg, "CLUSTER", None) or {"ntasks": 8, "account": "", "extra": []})
+    cl["enabled"] = True
+    cl["ntasks"] = int(Ask.number("Cores (MPI tasks, #SBATCH -n)", cl.get("ntasks", 8), 1, 100000))
+    cfg.N_PROCS = cl["ntasks"]
     cfg.CLUSTER = cl
 
 

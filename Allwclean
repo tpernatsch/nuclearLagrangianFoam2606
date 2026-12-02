@@ -9,6 +9,7 @@ export WM_PROJECT_USER_DIR="$PWD"
 . ./etc/sourceme.sh
 
 wclean applications/utilities/setLogNormal
+wclean applications/solvers/particleConcentrationFoam
 wclean applications/solvers/xenonTransferInterFoam
 wclean applications/solvers/thermoParcelFoam
 wclean applications/solvers/bubbleFoam

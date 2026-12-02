@@ -203,8 +203,8 @@ RUN_MODE = "steadyThenTransient"   # steady | transient | steadyThenTransient
 INITIAL_FIELDS = None
 STEADY_ITERATIONS = 4000
 STEADY_WRITE_INTERVAL = 500
-TRANSIENT_END_TIME = 60.0      # [s]  (after the steady stage; for a cold start use several thermal time constants)
-TRANSIENT_WRITE_INTERVAL = 5.0 # [s]
+TRANSIENT_END_TIME = 2000.0    # [s]  (after the steady stage; for a cold start use several thermal time constants)
+TRANSIENT_WRITE_INTERVAL = 2000.0  # [s]  (one write at the end; particle hits are only written at write times)
 MAX_CO = 0.8
 MAX_DELTA_T = 0.05             # [s]
 MOMENTUM_PREDICTOR = False     # PIMPLE (transient) momentum predictor. False: U comes from the pressure correctors
@@ -213,14 +213,14 @@ MOMENTUM_PREDICTOR = False     # PIMPLE (transient) momentum predictor. False: U
                                # of 7-9 ms); off, A and B stay on the steady flow (tests 2026-11-16). Missing key in
                                # an old caseSettings.py = True (old behaviour). The cloud still evolves once per step.
 HEAT_BALANCE_EVERY = 10        # write the heat balance every N time steps / iterations
-N_PROCS = 64
+N_PROCS = 8
 
 # ----------------------------------------------------------------------------- SLURM cluster
 # enabled: write Allrun.slurm (submit from the case directory: sbatch Allrun.slurm) instead of Allrun.
 #   ntasks : #SBATCH -n (replaces N_PROCS; numberOfSubdomains is set from SLURM_NTASKS at run time).
 #            Wedge cases stay serial (1 task).
 #   account: #SBATCH -A ("" -> no line);  extra: more #SBATCH options, e.g. ["-t 48:00:00", "-p cpu"]
-CLUSTER = dict(enabled=False, ntasks=64, account="eu", extra=[])
+CLUSTER = dict(enabled=True, ntasks=8, account="eu", extra=[])
 
 # ----------------------------------------------------------------------------- Lagrangian fission-product particles
 # One-way coupled NuclearCloud (src/myIntermediate) riding on the transient stage through the fvOption

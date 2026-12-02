@@ -43,6 +43,7 @@ wmake applications/solvers/msfrParcelFoam
 wmake applications/solvers/bubbleFoam
 wmake applications/solvers/thermoParcelFoam
 wmake applications/solvers/xenonTransferInterFoam
+wmake applications/solvers/particleConcentrationFoam
 wmake applications/utilities/setLogNormal
 
 echo

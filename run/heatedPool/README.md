@@ -13,7 +13,7 @@ Single phase, Boussinesq, laminar (`buoyantBoussinesqSimpleFoam` / `buoyantBouss
 |---|---|
 | `flowAnalysis.py` | Natural-circulation plots, contours and summary for a finished case |
 | `meshStudy.py` | Mesh-sensitivity study on wedges with Grid Convergence Index |
-| `setupCase.py` | **Run this.** Asks the questions (Enter accepts the suggestion), writes one case into `cases/` |
+| `setupCase.py` | **Run this.** Asks geometry, mesh type and level, transient end time and write count, and cores (Enter accepts the suggestion); everything else comes from `caseDefaults.py`. Writes one case into `cases/` |
 | `caseDefaults.py` | Suggested answers + settings that are not asked (salt and cladding properties, calibration targets, probe layout, solver controls) |
 
 ```sh
@@ -320,7 +320,7 @@ and the medium is grey.
 | `steady` | SIMPLE only |
 | `transient` | PIMPLE from rest, e.g. to reproduce a heat-up. `caseSummary.txt` gives the thermal time constant: run ~3–5 of them |
 
-**SLURM cluster (`CLUSTER`, questionnaire section 8).** With `enabled=True` the case gets `Allrun.slurm` instead
+**SLURM cluster (`CLUSTER`, always on from the questionnaire: section 4 asks the cores).** With `enabled=True` the case gets `Allrun.slurm` instead
 of `Allrun`; submit it from the case directory with `sbatch Allrun.slurm`. The script:
 
 - has a header of `#SBATCH -n <ntasks>`, `#SBATCH -A <account>` (left out when empty) and any `extra` options
@@ -332,11 +332,11 @@ of `Allrun`; submit it from the case directory with `sbatch Allrun.slurm`. The s
 - keeps the same stage logic as Allrun (steady → move to 0 → transient, particle fvOptions swap);
 - ends with `reconstructPar -newTimes` and `touch foam.foam`.
 
-`ntasks` replaces `N_PROCS`; wedges take whatever is set (the questionnaire suggests 1, or 4 with particles; with 1 there is no decomposition). The OpenFOAM environment comes
+`ntasks` replaces `N_PROCS`; wedges take whatever is set (default 8; with 1 there is no decomposition). The OpenFOAM environment comes
 from the submitting shell (sbatch exports it by default), as in the HXThermalInlet scripts.
 
-**Starting from a finished case (`INITIAL_FIELDS`).** Set `INITIAL_FIELDS = "cases/<finished case>"` (or
-answer the questionnaire question in section 6) to start, e.g., a `transient` particle run from a converged
+**Starting from a finished case (`INITIAL_FIELDS`).** Set `INITIAL_FIELDS = "cases/<finished case>"` (in
+`caseDefaults.py`; not asked) to start, e.g., a `transient` particle run from a converged
 steady case without repeating SIMPLE. The generator then:
 
 - checks the mesh is identical (same generated `blockMeshDict`; otherwise use `mapFields`) and needs a
@@ -536,11 +536,11 @@ Both flows are laminar and axisymmetric in the steady solution, which is what th
 
 ## Axisymmetric wedge cases (`MESH_TYPE = "wedge"`)
 
-Selectable in the questionnaire (section 3, "Mesh type?", with the wedge angle) or with `MESH_TYPE` in `caseDefaults.py`.
+Selectable in the questionnaire (section 2, "Mesh type?"; the angle is `WEDGE_ANGLE`) or with `MESH_TYPE` in `caseDefaults.py`.
 `MESH_TYPE = "wedge"` builds a `WEDGE_ANGLE` (5°) wedge, one cell around, with `front`/`back` wedge patches; for B the axis
 is a collapsed edge (`axis` patch, empty, no faces). Same radial and axial cells as the 3D mesh, case name ending in
-`_wedge`. The processor count is asked in section 8 ("Parallel run"): the suggestion is 1 for the flow alone (a few
-thousand cells, serial is fastest) and 4 with particles, where the parcel tracking dominates and is split across
+`_wedge`. The processor count is asked in section 4 ("Parallel run", default 8). For the flow alone 1 is fastest (a few
+thousand cells); with particles more help, where the parcel tracking dominates and is split across
 the processors (`decomposePar`, `runParallel`, `reconstructPar` with the lagrangian fields). Boundary conditions given as total powers (power-mode fluxes, the ring flux, the absolute heat source)
 are scaled to the wedge; `heatBalance` scales back and reports full-capsule watts. The SIMPLE target for U is 5e-6
 on wedges: the azimuthal component (U ≈ 0) stalls at ~1e-6 while U<sub>r</sub>, U<sub>z</sub>, T and p_rgh converge fully.
