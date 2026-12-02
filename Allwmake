@@ -2,6 +2,17 @@
 cd "${0%/*}" || exit                                # Run from this directory
 set -e
 
+# OpenFOAM's own etc/bashrc must already be sourced in this shell (it sets
+# WM_OPTIONS, puts wmake on PATH, etc.) - without it the FOAM_USER_*BIN paths
+# below silently build as nonsense (e.g. ".../platforms//bin") instead of
+# failing clearly, and every wmake call that follows fails confusingly.
+if [ -z "$WM_OPTIONS" ] || ! command -v wmake >/dev/null 2>&1; then
+    echo "Allwmake: OpenFOAM's own etc/bashrc is not sourced in this shell." >&2
+    echo "Source your OpenFOAM v2606 install's etc/bashrc first, e.g.:" >&2
+    echo "    source /usr/lib/openfoam/openfoam2606/etc/bashrc" >&2
+    exit 1
+fi
+
 # Points WM_PROJECT_USER_DIR/FOAM_USER_*BIN/PATH at this repository for the
 # build - see etc/sourceme.sh for why this alone isn't enough for your
 # interactive shell to find built solvers or build a single directory by
