@@ -38,6 +38,8 @@ elif [ -z "$WM_PROJECT_USER_DIR" ]; then
 fi
 export FOAM_USER_APPBIN="$WM_PROJECT_USER_DIR/platforms/$WM_OPTIONS/bin"
 export FOAM_USER_LIBBIN="$WM_PROJECT_USER_DIR/platforms/$WM_OPTIONS/lib"
+# external projects (e.g. foamForNuclear) build against myIntermediate/myTurbulence here
+export LIB_USER_SRC="$WM_PROJECT_USER_DIR/src"
 
 export PATH="$FOAM_USER_APPBIN:$PATH"
 export LD_LIBRARY_PATH="$FOAM_USER_LIBBIN:$LD_LIBRARY_PATH"
