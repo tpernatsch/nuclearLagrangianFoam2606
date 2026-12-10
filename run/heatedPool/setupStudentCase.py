@@ -3,7 +3,7 @@
 setupStudentCase.py - write an OpenFOAM v2606 chtMultiRegionSimpleFoam case (steady, laminar) for an internally
 heated molten salt in a closed capsule, optionally with the side cladding modelled as a solid region.
 
-    geometry A : annulus (standard Di = 5 mm, Do = 8.6 mm, H = 75 mm), inner Hastelloy ring inside
+    geometry A : annulus (standard Di = 5 mm, Do = 8.6 mm, H = 70 mm), inner Hastelloy ring inside
     geometry B : cylinder (standard D = 7 mm, H = 35 mm)
 
     python3 setupStudentCase.py                    ask the questions (Enter = suggested answer)
@@ -282,6 +282,11 @@ def k_table(cfg, T):
 
 def q_salt(cfg):
     return cfg.SALT["power"] * 1e3 * rho_salt(cfg, cfg.SALT["T_power"])        # W/g x g/m3 -> W/m3
+
+
+def pick_geometry(cfg, spec):
+    """Values given as {"A": ..., "B": ...} -> the one for the current capsule."""
+    return {k: v[cfg.GEOMETRY] if isinstance(v, dict) and set(v) == {"A", "B"} else v for k, v in spec.items()}
 
 
 def q_clad(cfg):
@@ -1272,7 +1277,7 @@ def questionnaire(cfg):
     _, ro, _, _ = dims(cfg)
 
     section(3, N, "Side cladding")
-    C = dict(cfg.CLADDING)
+    C = pick_geometry(cfg, cfg.CLADDING)
     nom = C["nominal_outer_diameter"]
     cfg.MODEL_CLADDING = Ask.yes("Model the side cladding as a solid region (conjugate heat transfer)?",
                                  cfg.MODEL_CLADDING)
@@ -1340,6 +1345,7 @@ def main():
     if interactive:
         questionnaire(cfg)
     checks(cfg)
+    cfg.CLADDING, cfg.WALL_1D = pick_geometry(cfg, cfg.CLADDING), pick_geometry(cfg, cfg.WALL_1D)
 
     ri, ro, H, rc = dims(cfg)
     d = dict(mesh=build_mesh(cfg), nprocs=int(cfg.N_PROCS[cfg.MESH_TYPE]))

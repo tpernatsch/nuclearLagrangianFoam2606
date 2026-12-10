@@ -17,11 +17,11 @@ CASE_NAME = "{geo}_{dims}_{clad}_{mesh}{bl}_{type}"
 
 # ----------------------------------------------------------------------------- standard dimensions [m]
 DIMENSIONS = {
-    "A": dict(inner_diameter=5.0e-3, outer_diameter=8.6e-3, height=75.0e-3),   # annulus
+    "A": dict(inner_diameter=5.0e-3, outer_diameter=8.6e-3, height=70.0e-3),   # annulus
     "B": dict(outer_diameter=7.0e-3, height=35.0e-3),                          # cylinder
 }
 CUSTOM_DIMENSIONS = False      # True: the dimensions below replace the standard ones
-CUSTOM = dict(inner_diameter=5.0e-3, outer_diameter=8.6e-3, height=75.0e-3)
+CUSTOM = dict(inner_diameter=5.0e-3, outer_diameter=8.6e-3, height=70.0e-3)
 
 # ----------------------------------------------------------------------------- salt (fixed, not asked)
 # User data: rho = 5.12 - 7.98e-4 T [g/cm3], mu = 0.307 exp(21138/(R T)) [mPa s], cp = 924 J/kg/K, k = 1.16 W/m/K.
@@ -46,15 +46,15 @@ CLADDING = dict(
     k_mode="constant",               # "constant" | "table" (k(T), linear between the points, held outside)
     k=22.6,                          # [W/m/K] constant value (~670 C)
     k_table=[(473.15, 13.1), (573.15, 14.4), (673.15, 16.5), (773.15, 18.0), (873.15, 20.3), (973.15, 23.6)],
-    generation=2.0,                  # heat generated in the cladding [W/g] (0 = none)
+    generation={"A": 2.0, "B": 2.8},   # heat generated in the cladding [W/g] (0 = none)
     rho=8860.0,                      # [kg/m3]  (needed to turn W/g into W/m3)
     cp=578.0,                        # [J/kg/K] no effect on a steady result (the solver needs a value)
 )
 
 # Without the cladding region the salt's outer wall gets the 1D cladding condition of setupCase.py: steady radial
 # conduction with generation through a Hastelloy tube from the salt wall to the nominal 17 mm OD, with the
-# thermocouple profile on its outer surface (coded Robin condition). Its k(T) is CLADDING k_table, generation 2 W/g.
-WALL_1D = dict(generation=2.0, rho=8860.0)
+# thermocouple profile on its outer surface (coded Robin condition). Its k(T) is CLADDING k_table.
+WALL_1D = dict(generation={"A": 2.0, "B": 2.8}, rho=8860.0)   # [W/g], [kg/m3]
 
 # ----------------------------------------------------------------------------- A inner ring (fixed, not asked)
 # The inner Hastelloy ring (ID 2.5 mm, OD = salt ID) is closed inside: its own heat flows into the salt. The inner

@@ -6,7 +6,7 @@ Single phase, Boussinesq, laminar (`buoyantBoussinesqSimpleFoam` / `buoyantBouss
 
 | Geometry | Domain | Mesh (blockMesh) |
 |---|---|---|
-| **A** | annulus, D<sub>i</sub> 5 mm, D<sub>o</sub> 8.6 mm, H 75 mm | 4 × 90° blocks, radial × azimuthal × axial |
+| **A** | annulus, D<sub>i</sub> 5 mm, D<sub>o</sub> 8.6 mm, H 70 mm | 4 × 90° blocks, radial × azimuthal × axial |
 | **B** | cylinder, D 7 mm, H 35 mm | curved O-grid (square core + 4 outer blocks) |
 
 | File | Purpose |
@@ -27,10 +27,10 @@ cd cases/<case> && ./Allrun
 
 | Setting | Default | Status |
 |---|---|---|
-| Salt heat generation | 20 W/g (`SALT_POWER`) × salt mass → 87.3 W/cm<sup>3</sup> at T<sub>ref</sub>, Q<sub>gen</sub> = 252 W (A), 118 W (B) | set |
+| Salt heat generation | 20 W/g (`SALT_POWER`) × salt mass → 87.3 W/cm<sup>3</sup> at T<sub>ref</sub>, Q<sub>gen</sub> = 235 W (A), 118 W (B) | set |
 | Salt ρ, c<sub>p</sub>, k, β | user data at T<sub>ref</sub> = 946 K: 4365 kg/m<sup>3</sup>, 924 J/kg·K, 1.16 W/m·K, 1.83×10<sup>-4</sup> 1/K | set |
 | Salt viscosity | μ = 0.307 mPa·s · exp(21138/(RT)), temperature dependent (4.51 mPa·s at 946 K) | set |
-| Cladding | Hastelloy N (k(T) table, ε 0.25, ρ 8860 kg/m<sup>3</sup>), 17 mm OD for A and B, 5 mm bottom plate, A inner ring 2.5 → 5 mm; **2 W/g heat generation** (17.7 W/cm<sup>3</sup>) | not modelled yet: the cladding above the liquid level |
+| Cladding | Hastelloy N (k(T) table, ε 0.25, ρ 8860 kg/m<sup>3</sup>), 17 mm OD for A and B, 5 mm bottom plate, A inner ring 2.5 → 5 mm; **heat generation 2 W/g in A** (17.7 W/cm<sup>3</sup>), **2.8 W/g in B** (24.8 W/cm<sup>3</sup>) | not modelled yet: the cladding above the liquid level |
 | Wall BCs | `cladding` with `outside = "measured"` (default): outer-wall and bottom-plate conduction with generation to the measured outer-surface temperatures (A: T-4…T-12, B: T-18…T-23, θ-averaged spline); A inner wall `ring`; top adiabatic. Alternatives: `split`, `cladding` with gas. Boundary-layer mesh on | which plateau matches 20 W/g (`TC_PLATEAU`); T-10 excluded (`TC_EXCLUDE`) |
 | Radiation in the liquid | off. Options P1 / fvDOM with a grey absorption coefficient | a: **placeholder** |
 
@@ -160,8 +160,13 @@ an assumed outer profile.
 
 ## Cladding with heat generation (modes `cladding` and `ring`)
 
-The Hastelloy cladding generates heat: q<sub>c</sub> = 2 W/g × 8.86 g/cm<sup>3</sup> = 17.7 W/cm<sup>3</sup>. That is 224 W in A's outer cladding
-(117 W in B), 20 W in the inner ring and 20 W in each bottom plate, of the same order as the salt (288 W in A, 135 W in B).
+The Hastelloy cladding generates heat: q<sub>c</sub> = 2 W/g × 8.86 g/cm<sup>3</sup> = 17.7 W/cm<sup>3</sup> in A, 2.8 W/g = 24.8 W/cm<sup>3</sup> in B.
+That is 210 W in A's outer cladding (164 W in B), 18 W in the inner ring and 20 W (A) / 28 W (B) in the bottom plate, of the
+same order as the salt (235 W in A, 118 W in B at 20 W/g).
+
+> **Changed 2026-12-10:** A liquid height 75 → 70 mm, B cladding heat 2 → 2.8 W/g. The results quoted in this file
+> (heat balances, temperatures, mesh studies) are from cases built before that, with 75 mm and 2 W/g.
+
 `claddingAnalysis.py` prints these numbers and the axial-conduction check.
 
 **`cladding` (outer wall, bottom): a coded Robin condition.** Steady radial conduction with generation,

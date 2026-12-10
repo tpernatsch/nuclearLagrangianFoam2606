@@ -25,7 +25,7 @@ NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 R_REF = 3.8e-3                       # reference capsule radius [m] (see above)
 
 # our A axis thermocouples, for a shape comparison (z [m], T [K])
-TC_A = ([0.0, 37.5e-3, 75.0e-3], [893.15, 963.15, 983.15])
+TC_A = ([0.0, 35.0e-3, 70.0e-3], [893.15, 963.15, 983.15])
 
 
 def read_sheet(path):

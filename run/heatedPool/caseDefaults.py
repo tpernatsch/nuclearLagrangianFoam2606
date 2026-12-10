@@ -7,14 +7,14 @@ to build a case from it directly.  SI units throughout (m, s, K, W).
 """
 
 # ----------------------------------------------------------------------------- case
-GEOMETRY = "A"                 # "A" annulus (5 / 8.6 mm x 75 mm) | "B" cylinder (7 mm x 35 mm)
+GEOMETRY = "A"                 # "A" annulus (5 / 8.6 mm x 70 mm) | "B" cylinder (7 mm x 35 mm)
 CASE_NAME = "{geo}_{mesh}{bl}_{mode}"   # placeholders: {geo} {mesh} {bl} {mode}
 OUTPUT_DIR = "cases"           # relative to this file
 
 # ----------------------------------------------------------------------------- geometry
 A_INNER_DIAMETER = 5.0e-3
 A_OUTER_DIAMETER = 8.6e-3
-A_HEIGHT = 75.0e-3
+A_HEIGHT = 70.0e-3
 
 B_DIAMETER = 7.0e-3
 B_HEIGHT = 35.0e-3
@@ -63,7 +63,7 @@ CLADDING = dict(
     k_table=[(473.15, 13.1), (573.15, 14.4), (673.15, 16.5), (773.15, 18.0), (873.15, 20.3), (973.15, 23.6)],
     rho=8860.0,
     cp=578.0,                  # [J/kg/K] PLACEHOLDER (literature value at ~700 C; affects transients only)
-    generation=2.0,            # [W/g] heat generated in the cladding (walls, inner ring, bottom plate)
+    generation={"A": 2.0, "B": 2.8},   # [W/g] heat generated in the cladding (walls, inner ring, bottom plate)
     emissivity=0.25,
     outer_diameter=17.0e-3,    # A and B: 17 mm cladding OD
     bottom_thickness=5.0e-3,   # A and B: 5 mm bottom plate
@@ -93,7 +93,7 @@ TC_LAYOUT = {                  # (height fraction, [thermocouples averaged over 
 
 
 def _profiles():
-    heights = {"A": 75.0e-3, "B": 35.0e-3}
+    heights = {"A": A_HEIGHT, "B": B_HEIGHT}
     out = {}
     for geo, kinds in TC_LAYOUT.items():
         out[geo] = {}

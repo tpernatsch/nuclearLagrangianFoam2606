@@ -3,7 +3,7 @@
 setupCase.py - write an OpenFOAM v2606 buoyantBoussinesq{Simple,Pimple}Foam case for an
 internally heated liquid pool in a closed container with a flat free surface on top.
 
-    geometry A : annulus, Di = 5 mm, Do = 8.6 mm, H = 75 mm
+    geometry A : annulus, Di = 5 mm, Do = 8.6 mm, H = 70 mm
     geometry B : cylinder, D = 7 mm, H = 35 mm (curved O-grid)
 
     python3 setupCase.py                     ask the questions (Enter = suggested answer)
@@ -417,7 +417,8 @@ def k_clad(cfg, T):
 
 def q_clad(cfg):
     """Volumetric heat generation in the cladding [W/m3] (W/g x g/m3)."""
-    return cfg.CLADDING.get("generation", 0.0) * cfg.CLADDING["rho"] * 1e3
+    c = pick_geometry(cfg, cfg.CLADDING)
+    return c.get("generation", 0.0) * c["rho"] * 1e3
 
 
 def clad_geometry(cfg, p):
@@ -3504,6 +3505,7 @@ def main():
     if cfg.GEOMETRY not in GEOMETRIES:
         raise SystemExit(f"GEOMETRY must be one of {list(GEOMETRIES)}")
     apply_geometry_preset(cfg)
+    cfg.CLADDING = pick_geometry(cfg, cfg.CLADDING)         # per-geometry values (generation)
     if cfg.MESH_LEVEL not in MESH_LEVELS:
         raise SystemExit(f"MESH_LEVEL must be one of {list(MESH_LEVELS)}")
     if cfg.RUN_MODE not in MODE_TAGS:

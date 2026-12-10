@@ -22,16 +22,16 @@ from tprofile import profile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ----------------------------------------------------------------------------- data
-TC_Z = [0.0, 37.5e-3, 75.0e-3]           # A: thermocouples on the axis inside the inner ring [m]
+TC_Z = [0.0, 35.0e-3, 70.0e-3]           # A: thermocouples on the axis inside the inner ring [m]
 TC_T = [620.0, 690.0, 710.0]             # [C]
 
 K_CLAD = 22.6                            # Hastelloy N [W/m/K] (~670 C)
 RHO_CLAD = 8860.0                        # [kg/m3]
-GEN_CLAD = 2.0                           # cladding heat generation [W/g]
+GEN_CLAD = {"A": 2.0, "B": 2.8}           # cladding heat generation [W/g]
 Q_SALT = 1.0e8                           # salt heat generation [W/m3]
 
 GEO = {
-    "A": dict(H=75e-3, r_liq_in=2.5e-3, r_liq_out=4.3e-3, r_clad_out=8.5e-3, r_ring_in=1.25e-3, t_bottom=5e-3),
+    "A": dict(H=70e-3, r_liq_in=2.5e-3, r_liq_out=4.3e-3, r_clad_out=8.5e-3, r_ring_in=1.25e-3, t_bottom=5e-3),
     "B": dict(H=35e-3, r_liq_in=0.0, r_liq_out=3.5e-3, r_clad_out=8.5e-3, r_ring_in=None, t_bottom=5e-3),
 }
 
@@ -52,7 +52,7 @@ PROFILES = {           # same profiles setupCase.py uses (tprofile.py)
 # ----------------------------------------------------------------------------- cladding generation
 def cladding_numbers(geo):
     g = GEO[geo]
-    qc = GEN_CLAD * RHO_CLAD * 1e3                  # W/g -> W/m3
+    qc = GEN_CLAD[geo] * RHO_CLAD * 1e3                  # W/g -> W/m3
     H = g["H"]
     ri, ro = g["r_liq_out"], g["r_clad_out"]
     out = dict(qc=qc)
@@ -83,7 +83,8 @@ def axial_ratio(d2f, z, area, radial_per_length):
 def main():
     a = cladding_numbers("A")
     b = cladding_numbers("B")
-    print("Cladding heat generation (2 W/g x 8.86 g/cm3 = %.3g W/m3 = %.1f W/cm3)" % (a["qc"], a["qc"] / 1e6))
+    for geo, n in (("A", a), ("B", b)):
+        print(f"Cladding heat generation {geo}: {GEN_CLAD[geo]:g} W/g x 8.86 g/cm3 = {n['qc'] / 1e6:.1f} W/cm3")
     print(f"{'':28}{'A':>10}{'B':>10}")
     for key, label, unit in [("Q_salt", "salt", "W"), ("Q_outer", "outer cladding (to 17 mm)", "W"),
                              ("Q_ring", "inner ring (A)", "W"), ("Q_bottom", "bottom plate (17 mm, 5 mm)", "W"),
