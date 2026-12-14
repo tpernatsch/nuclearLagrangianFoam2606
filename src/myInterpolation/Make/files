@@ -1,3 +1,4 @@
 interpolationCellPointBoundary/interpolationCellPointBoundary.C
+interpolationCellPointFluxCorrected/interpolationCellPointFluxCorrected.C
 
 LIB = $(FOAM_USER_LIBBIN)/libmyInterpolation

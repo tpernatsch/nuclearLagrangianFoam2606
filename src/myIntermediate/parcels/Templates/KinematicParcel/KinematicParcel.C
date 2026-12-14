@@ -32,6 +32,68 @@ License
 #include "meshTools.H"
 #include "cloudSolution.H"
 #include "Map.H"
+#include "wedgePolyPatch.H"
+
+// * * * * * * * * * * * * * * Local Functions  * * * * * * * * * * * * * * * //
+
+namespace
+{
+
+// Axis of a wedge mesh: a point on it, its direction and the unit radial
+// direction of the wedge centre plane (pointing into the mesh). valid = false
+// for a mesh without wedge patches.
+struct wedgeAxis
+{
+    bool valid = false;
+    Foam::point origin = Foam::Zero;
+    Foam::vector axis = Foam::Zero;
+    Foam::vector radial = Foam::Zero;
+
+    explicit wedgeAxis(const Foam::polyMesh& mesh)
+    {
+        using namespace Foam;
+
+        const polyBoundaryMesh& pbm = mesh.boundaryMesh();
+
+        label w1 = -1, w2 = -1;
+        forAll(pbm, patchi)
+        {
+            if (isA<wedgePolyPatch>(pbm[patchi]) && pbm[patchi].size())
+            {
+                (w1 < 0 ? w1 : w2) = patchi;
+            }
+        }
+        if (w1 < 0 || w2 < 0) return;
+
+        const wedgePolyPatch& p1 = refCast<const wedgePolyPatch>(pbm[w1]);
+        const wedgePolyPatch& p2 = refCast<const wedgePolyPatch>(pbm[w2]);
+
+        axis = normalised(p1.axis());
+
+        // The axis is the intersection of the two wedge planes
+        const vector n1 = p1.n(), n2 = p2.n();
+        const point c1 = p1.faceCentres()[0], c2 = p2.faceCentres()[0];
+        const tensor M(n1, n2, axis);
+        origin = inv(M) & vector(n1 & c1, n2 & c2, 0);
+
+        radial = normalised(p1.centreNormal() ^ axis);
+        const vector toMesh = average(mesh.cellCentres()) - origin;
+        if ((toMesh & radial) < 0) radial = -radial;
+
+        valid = true;
+    }
+
+    //- Rotate pt about the axis into the wedge centre plane
+    Foam::point toCentrePlane(const Foam::point& pt) const
+    {
+        const Foam::vector v = pt - origin;
+        const Foam::scalar za = v & axis;
+        return origin + za*axis + Foam::mag(v - za*axis)*radial;
+    }
+};
+
+} // End anonymous namespace
+
 
 // * * * * * * * * * * * * * * Static Data Members * * * * * * * * * * * * * //
 
@@ -346,6 +408,11 @@ bool Foam::KinematicParcel<ParcelType>::move
     const scalarField& cellLengthScale = cloud.cellLengthScale();
     const scalar maxCo = solution.maxCo();
 
+    // Second-order (midpoint) sub-steps: see below. Off: explicit Euler with
+    // the velocity at the start of the sub-step
+    const bool midpoint =
+        solution.dict().template getOrDefault<bool>("midpointTracking", false);
+
     // Safeguard against a parcel requiring an excessive (or effectively
     // unbounded) number of sub-cycles to complete its step-fraction, which
     // can happen when the local cell length scale is extremely small
@@ -407,13 +474,13 @@ bool Foam::KinematicParcel<ParcelType>::move
         // parcel's current position before it can be queried below, so
         // force that refresh now, on sub-cycle 1 only, and only when a
         // displacement force is actually active (cheap check otherwise).
-        if (nSubCycles == 1 && cloud.forces().hasDisplacement())
+        if (nSubCycles == 1 && (midpoint || cloud.forces().hasDisplacement()))
         {
             p.setCellValues(cloud, ttd);
         }
 
         // Total displacement over the time-step
-        const vector s = trackTime*U_;
+        vector s = trackTime*U_;
 
         // Cell length scale
         const scalar l = cellLengthScale[p.cell()];
@@ -436,6 +503,55 @@ bool Foam::KinematicParcel<ParcelType>::move
         const scalar Dbrownian = cloud.forces().displacementD(p, ttd);
         f = min(f, sqr(maxCo*l)/max(SMALL, 2*Dbrownian*trackTime));
 
+        // Midpoint step: explicit Euler moves a parcel on a closed streamline
+        // along the tangent, i.e. always outwards. Follow the sub-step to its
+        // half with a copy of the particle and add the change of the carrier
+        // velocity there, weighted by the parcel's (Stokes) response over the
+        // half step: 1 for a tracer, 0 for a ballistic parcel
+        if (midpoint && p.active())
+        {
+            // If the (Euler) sub-step would stop at a face, shorten it to end
+            // there, so that the midpoint below is that of the step actually
+            // taken. Otherwise a step cut short at a face moves with the
+            // velocity half-way along the full step, which has turned too far
+            // towards the centre of curvature: an O(delta^2) error at every
+            // face crossing, which pulls parcels into vortex cores
+            {
+                particle pred(p);
+                const scalar left = pred.trackToFace(f*s - d, 0);
+                if (left > 0 && left < 0.99)
+                {
+                    f *= 1 - left;
+                }
+            }
+
+            const scalar tau = rho_*sqr(d_)/max(VSMALL, 18*ttd.muc());
+            const scalar w = 1 - exp(-0.5*f*trackTime/max(VSMALL, tau));
+
+            const vector U0
+            (
+                ttd.UInterp().interpolate
+                (
+                    p.coordinates(),
+                    p.currentTetIndices()
+                )
+            );
+
+            particle probe(p);
+            probe.track(0.5*f*s - d, 0);
+
+            const vector Um
+            (
+                ttd.UInterp().interpolate
+                (
+                    probe.coordinates(),
+                    probe.currentTetIndices()
+                )
+            );
+
+            s += w*trackTime*(Um - U0);
+        }
+
         if (p.active())
         {
             // Direct random position displacement over this sub-step
@@ -446,8 +562,28 @@ bool Foam::KinematicParcel<ParcelType>::move
             const vector dXBrownian =
                 cloud.forces().calcDisplacement(p, ttd, f*trackTime);
 
-            // Track to the next face
-            p.trackToFace(f*s - d + dXBrownian, f);
+            // On a wedge the 3-D random step leaves the centre plane, and
+            // -d projects it back, discarding the circumferential component:
+            // the walk becomes planar in (r, z), loses the D/r radial drift
+            // of axisymmetric diffusion and piles parcels up on the axis
+            // (density ~ 1/r). Rotate the end point about the axis back into
+            // the centre plane instead (exact for an axisymmetric field).
+            static const wedgeAxis wedge(cloud.pMesh());
+
+            if (wedge.valid && dXBrownian != vector::zero)
+            {
+                const point x0 = p.position();
+                p.trackToFace
+                (
+                    wedge.toCentrePlane(x0 + f*s + dXBrownian) - x0,
+                    f
+                );
+            }
+            else
+            {
+                // Track to the next face
+                p.trackToFace(f*s - d + dXBrownian, f);
+            }
         }
         else
         {
