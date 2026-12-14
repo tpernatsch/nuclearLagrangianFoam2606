@@ -393,6 +393,9 @@ interpolationCellPointFluxCorrected
 namespace Foam
 {
     makeInterpolationType(interpolationCellPointFluxCorrected, vector);
+
+    // Explicit instantiation, so that the class can also be used as a base
+    template class interpolationCellPointFluxCorrected<vector>;
 }
 
 // ************************************************************************* //

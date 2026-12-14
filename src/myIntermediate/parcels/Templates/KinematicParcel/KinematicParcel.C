@@ -32,7 +32,9 @@ License
 #include "meshTools.H"
 #include "cloudSolution.H"
 #include "Map.H"
+#include "cellSet.H"
 #include "wedgePolyPatch.H"
+#include "exactAdvection.H"
 
 // * * * * * * * * * * * * * * Local Functions  * * * * * * * * * * * * * * * //
 
@@ -432,27 +434,75 @@ bool Foam::KinematicParcel<ParcelType>::move
     static Map<label> nTimesStuck;
     const label maxTimesStuck = 3;
 
+    // Pre-computed, opt-in set of cells with a degenerate (negative/low
+    // quality) tet decomposition, read once per run from a "degenerateTetCells"
+    // cellSet if the case provides one under constant/polyMesh/sets/ (e.g.
+    // built from checkMesh -allGeometry -allTopology's lowQualityTetFaces via
+    // topoSet's faceToCell). Empty, with no behaviour change, for any case
+    // that doesn't provide this file. A single call to trackToFace() below can
+    // loop far longer than its own internal maxNBehind_ cap intends, in cells
+    // where inverted tets keep resetting that cap's bookkeeping before it
+    // trips - invisible to the sub-cycle cap above, since control never
+    // returns from that one call. Checking cell membership here, before
+    // tracking into it, avoids ever making that risky call for a cell already
+    // known to be degenerate.
+    static boolList isDegenerateCell;
+    static bool degenerateCellsLoaded = false;
+    if (!degenerateCellsLoaded)
+    {
+        degenerateCellsLoaded = true;
+        const polyMesh& mesh = cloud.pMesh();
+        isDegenerateCell.setSize(mesh.nCells(), false);
+
+        cellSet degenCells
+        (
+            mesh,
+            "degenerateTetCells",
+            IOobjectOption::READ_IF_PRESENT,
+            IOobjectOption::NO_WRITE
+        );
+
+        for (const label celli : degenCells)
+        {
+            isDegenerateCell[celli] = true;
+        }
+
+        if (degenCells.size())
+        {
+            Info<< "KinematicParcel: loaded " << degenCells.size()
+                << " known-degenerate cells (cellSet degenerateTetCells) for "
+                << "the parcel-tracking safeguard." << endl;
+        }
+    }
+
     while (ttd.keepParticle && !ttd.switchProcessor && p.stepFraction() < 1)
     {
-        if (++nSubCycles > maxSubCycles)
+        const bool inDegenerateCell =
+            isDegenerateCell.size() && isDegenerateCell[p.cell()];
+
+        if (inDegenerateCell || ++nSubCycles > maxSubCycles)
         {
             const label nStuck = ++nTimesStuck(p.origId(), 0);
+            const char* reason =
+                inDegenerateCell
+              ? "is in a known-degenerate cell"
+              : "stuck after 1000 sub-cycles";
 
             if (nStuck >= maxTimesStuck)
             {
                 WarningInFunction
-                    << "Parcel " << p.origId() << " stuck after "
-                    << maxSubCycles << " sub-cycles for the " << nStuck
-                    << "th time (position " << p.position() << ", cell "
-                    << p.cell() << ", mass " << p.mass() << "). Removing "
-                    << "this parcel from the simulation." << endl;
+                    << "Parcel " << p.origId() << " " << reason
+                    << " for the " << nStuck << "th time (position "
+                    << p.position() << ", cell " << p.cell() << ", mass "
+                    << p.mass() << "). Removing this parcel from the "
+                    << "simulation." << endl;
                 ttd.keepParticle = false;
                 break;
             }
 
             WarningInFunction
-                << "Parcel " << p.origId() << " stuck after " << maxSubCycles
-                << " sub-cycles at position " << p.position() << " in cell "
+                << "Parcel " << p.origId() << " " << reason
+                << " at position " << p.position() << " in cell "
                 << p.cell() << " (stepFraction=" << p.stepFraction()
                 << ", cellLengthScale=" << cellLengthScale[p.cell()]
                 << "). Forcing completion of this timestep for this parcel ("
@@ -508,6 +558,18 @@ bool Foam::KinematicParcel<ParcelType>::move
         // half with a copy of the particle and add the change of the carrier
         // velocity there, weighted by the parcel's (Stokes) response over the
         // half step: 1 for a tracer, 0 for a ballistic parcel
+        bool usedExact = false;
+
+        // Interpolations that can follow their own field exactly
+        // (wedgeStreamFunction): the carrier part of the step is the end
+        // point of the exact path, reached along the chord across internal
+        // faces (track), so neither the face predictor below nor stops at
+        // faces are needed
+        const exactAdvection* exact =
+            midpoint ? dynamic_cast<const exactAdvection*>(&ttd.UInterp())
+                     : nullptr;
+        const bool exactValid = exact && exact->advectionValid();
+
         if (midpoint && p.active())
         {
             // If the (Euler) sub-step would stop at a face, shorten it to end
@@ -516,9 +578,11 @@ bool Foam::KinematicParcel<ParcelType>::move
             // velocity half-way along the full step, which has turned too far
             // towards the centre of curvature: an O(delta^2) error at every
             // face crossing, which pulls parcels into vortex cores
+            if (!exactValid)
             {
                 particle pred(p);
                 const scalar left = pred.trackToFace(f*s - d, 0);
+
                 if (left > 0 && left < 0.99)
                 {
                     f *= 1 - left;
@@ -537,19 +601,57 @@ bool Foam::KinematicParcel<ParcelType>::move
                 )
             );
 
-            particle probe(p);
-            probe.track(0.5*f*s - d, 0);
+            if (exactValid)
+            {
+                // A parcel just received from another processor sits on the
+                // processor face, possibly at a mesh point where several
+                // faces meet; from there the straight move to the end point
+                // can leave through the face it came in by, and it bounces
+                // between the processors. Step a little into the cell first
+                // (no time used)
+                if (p.onBoundaryFace())
+                {
+                    const point xc = cloud.pMesh().cellCentres()[p.cell()];
+                    p.track(1e-6*(xc - p.position()), 0);
+                }
 
-            const vector Um
-            (
-                ttd.UInterp().interpolate
+                const point x0 = p.position();
+                point xe;
+                scalar dtUsed = 0;
+                const bool ok =
+                    exact->advect(x0, p.cell(), f*trackTime, xe, dtUsed);
+
+                if (ok && dtUsed > ROOTVSMALL*trackTime)
+                {
+                    // The path may have stopped early, just across a
+                    // processor boundary: take only the time it used
+                    usedExact = true;
+                    f = min(f, dtUsed/trackTime);
+                    const scalar w2 =
+                        1 - exp(-0.5*f*trackTime/max(VSMALL, tau));
+                    // The parcel's own velocity is not used: it was set
+                    // at the end of the previous sub-step and, in a field
+                    // that is constant per triangle, can be that of the
+                    // triangle on the other side of an edge
+                    s = (1 - w2)*s + w2*(xe - x0)/f;
+                }
+            }
+            else
+            {
+                particle probe(p);
+                probe.track(0.5*f*s - d, 0);
+
+                const vector Um
                 (
-                    probe.coordinates(),
-                    probe.currentTetIndices()
-                )
-            );
+                    ttd.UInterp().interpolate
+                    (
+                        probe.coordinates(),
+                        probe.currentTetIndices()
+                    )
+                );
 
-            s += w*trackTime*(Um - U0);
+                s += w*trackTime*(Um - U0);
+            }
         }
 
         if (p.active())
@@ -570,7 +672,20 @@ bool Foam::KinematicParcel<ParcelType>::move
             // the centre plane instead (exact for an axisymmetric field).
             static const wedgeAxis wedge(cloud.pMesh());
 
-            if (wedge.valid && dXBrownian != vector::zero)
+            if (usedExact)
+            {
+                // Along the chord to the end point of the exact path (plus
+                // the random step), across internal faces: stopping at the
+                // first face would leave the parcel on the chord, off the
+                // path. Stops at boundary faces only
+                const point x0 = p.position();
+                const vector dx =
+                    (wedge.valid && dXBrownian != vector::zero)
+                  ? wedge.toCentrePlane(x0 + f*s + dXBrownian) - x0
+                  : f*s - d + dXBrownian;
+                p.track(dx, f);
+            }
+            else if (wedge.valid && dXBrownian != vector::zero)
             {
                 const point x0 = p.position();
                 p.trackToFace

@@ -1,4 +1,5 @@
 interpolationCellPointBoundary/interpolationCellPointBoundary.C
 interpolationCellPointFluxCorrected/interpolationCellPointFluxCorrected.C
+interpolationWedgeStreamFunction/interpolationWedgeStreamFunction.C
 
 LIB = $(FOAM_USER_LIBBIN)/libmyInterpolation
