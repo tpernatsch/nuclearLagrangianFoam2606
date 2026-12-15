@@ -31,6 +31,7 @@ License
 #include "fundamentalConstants.H"
 #include "demandDrivenData.H"
 #include "turbulenceModel.H"
+#include "gaussGrad.H"
 
 using namespace Foam::constant;
 
@@ -81,7 +82,9 @@ Foam::BrownianMotionForce<CloudType>::BrownianMotionForce
     turbulence_(this->coeffs().getBool("turbulence")),
     ownK_(false),
     useSpherical_(this->coeffs().getOrDefault("spherical", true)),
-    displacement_(this->coeffs().getOrDefault("displacement", false))
+    displacement_(this->coeffs().getOrDefault("displacement", false)),
+    gradDDrift_(this->coeffs().getOrDefault("gradDDrift", true)),
+    gradTmuPtr_(nullptr)
 {
     if (displacement_ && turbulence_)
     {
@@ -91,6 +94,12 @@ Foam::BrownianMotionForce<CloudType>::BrownianMotionForce
             << "(k-based) closure, not the thermal overdamped-Langevin "
             << "displacement derived for the non-turbulent branch."
             << exit(FatalError);
+    }
+
+    if (displacement_)
+    {
+        Info<< "    Brownian displacement: drift grad(D) dt "
+            << (gradDDrift_ ? "on" : "off") << endl;
     }
 }
 
@@ -108,7 +117,9 @@ Foam::BrownianMotionForce<CloudType>::BrownianMotionForce
     turbulence_(bmf.turbulence_),
     ownK_(false),
     useSpherical_(bmf.useSpherical_),
-    displacement_(bmf.displacement_)
+    displacement_(bmf.displacement_),
+    gradDDrift_(bmf.gradDDrift_),
+    gradTmuPtr_(nullptr)
 {}
 
 
@@ -130,6 +141,43 @@ Foam::BrownianMotionForce<CloudType>::~BrownianMotionForce()
 template<class CloudType>
 void Foam::BrownianMotionForce<CloudType>::cacheFields(const bool store)
 {
+    if (displacement_ && gradDDrift_)
+    {
+        if (store)
+        {
+            // Carrier temperature: T, or T.<phase> for a phase's cloud
+            const word TName
+            (
+                IOobject::groupName("T", this->owner().U().group())
+            );
+            const volScalarField* TPtr =
+                this->mesh().template findObject<volScalarField>(TName);
+
+            if (!TPtr)
+            {
+                FatalErrorInFunction
+                    << "Carrier temperature " << TName << " not found; it is "
+                    << "needed for the drift grad(D) dt of the Brownian "
+                    << "displacement (gradDDrift no; switches it off)"
+                    << exit(FatalError);
+            }
+
+            // Gauss linear, independent of the case's gradSchemes
+            gradTmuPtr_.reset
+            (
+                fv::gaussGrad<scalar>(this->mesh()).calcGrad
+                (
+                    (*TPtr/this->owner().mu())(),
+                    "grad(TByMu)"
+                ).ptr()
+            );
+        }
+        else
+        {
+            gradTmuPtr_.clear();
+        }
+    }
+
     if (turbulence_)
     {
         if (store)
@@ -282,7 +330,16 @@ Foam::vector Foam::BrownianMotionForce<CloudType>::calcDisplacement
     // Cubic (3 independent components) sampling - the exact isotropic
     // 3-D Gaussian the diffusion equation's Green's function requires,
     // not the "spherical" scheme used by the force-based calcCoupled().
-    return sqrt(2.0*D*dt)*rnd.GaussNormal<vector>();
+    vector dX(sqrt(2.0*D*dt)*rnd.GaussNormal<vector>());
+
+    // Drift of a walk with varying D (see the class description):
+    // grad(D) = D/(T/mu) grad(T/mu)
+    if (gradTmuPtr_)
+    {
+        dX += dt*D*td.muc()/td.Tc()*gradTmuPtr_()[p.cell()];
+    }
+
+    return dX;
 }
 
 

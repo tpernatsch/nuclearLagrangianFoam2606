@@ -46,9 +46,17 @@ Description
         turbulence | Use turbulence                       | bool | yes | -
         spherical | Spherical instead of cubic distribution | bool | no  | true
         displacement | Direct random position displacement each sub-step (overdamped Langevin), instead of a random force on the velocity ODE. Not valid with turbulence. | bool | no | false
+        gradDDrift | With displacement: add the drift grad(D) dt to the random step | bool | no | true
     \endtable
 
 Note
+    With displacement the random step alone, sqrt(2 D dt) xi with D taken at
+    the parcel, is the Ito walk: its density obeys ddt(N) = laplacian(D N), so
+    parcels collect where D is small (a closed box ends with N ~ 1/D). The
+    drift grad(D) dt restores Fick's law, ddt(N) = div(D grad(N)). D = k_B T
+    C_c/(3 pi mu d), and grad(T/mu) is the Gauss linear cell gradient of the
+    carrier fields, evaluated once per cloud evolution.
+
     The treatment changed from cubic to spherical around v1606.
     Reinstate support for cubic via spherical (true/false) switch after v2306.
 
@@ -103,6 +111,13 @@ class BrownianMotionForce
         //- today's force-based behaviour unless explicitly enabled.
         //- Not valid together with turbulence (fatal at construction).
         bool displacement_;
+
+        //- Add the drift grad(D) dt to the random displacement (default on;
+        //- only with displacement)
+        bool gradDDrift_;
+
+        //- Cell gradient of T/mu of the carrier (gradDDrift only)
+        autoPtr<volVectorField> gradTmuPtr_;
 
 
     // Private Member Functions
