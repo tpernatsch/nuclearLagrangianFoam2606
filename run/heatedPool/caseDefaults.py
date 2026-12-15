@@ -278,6 +278,12 @@ PARTICLES = dict(
     carrier_mu_T=True,                  # parcels feel the flow's mu(T); False: uniform mu(TRef), as old cases
     max_co=0.05,                        # cloud Courant number: 0.5 piles parcels up under the free surface; 0.1 still
                                         # moves 10 nm outer-wall deposition 4x vs 0.05 (coStudy, Nov 2026)
+    velocity_interpolation="auto",      # carrier velocity at the parcels (src/myInterpolation): "auto" = wedgeStreamFunction on
+                                        # a wedge (volume-conserving inside the cells, exact paths), cellPointFluxCorrected
+                                        # in 3D; or a scheme name ("cellPointNoSlip": the runs before Dec 2026)
+    midpoint_tracking=True,             # midpoint step instead of Euler; wedgeStreamFunction needs it for its exact paths
+    brownian_grad_d=True,               # displacement mode: drift grad(D) dt (Fick's law where D varies); False: as before
+                                        # (all three: analysis/EkanayakeLiftForce.pdf, Appendix B)
     log_frequency=1000,
     force_magnitudes=True,      # cloud function ForceMagnitudes (needs it registered for nuclear parcels)
     particle=dict(rho0=10980.0, T0=883.0, Cp0=296.0, kappa0=115.0, mu0=None),

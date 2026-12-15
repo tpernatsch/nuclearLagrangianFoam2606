@@ -790,6 +790,13 @@ def checks(cfg, d):
         elif not pp.get("brownian_displacement", True):
             w.append("PARTICLES brownian_displacement is off: the random force on the velocity ODE over-diffuses "
                      "when the sub-step dt >> tauP; these runs must use displacement yes")
+        if velocity_interpolation(cfg) == "wedgeStreamFunction":
+            if not is_wedge(cfg):
+                w.append("PARTICLES velocity_interpolation wedgeStreamFunction needs a wedge mesh: on this one it falls "
+                         "back to cellPoint; use 'auto' or 'cellPointFluxCorrected'")
+            if not pp.get("midpoint_tracking", True):
+                w.append("PARTICLES midpoint_tracking off with wedgeStreamFunction: straight steps through a velocity "
+                         "that is constant per triangle, worse than cellPointFluxCorrected")
         if pp.get("u_integration", "CrankNicolson") == "CrankNicolson":
             w.append("U integration CrankNicolson does not damp the slip when dt >> tauP (amplification -> -1): "
                      "use 'analytical' (see README)")
@@ -1056,6 +1063,12 @@ def radiation_on(cfg):
 
 def is_wedge(cfg):
     return getattr(cfg, "MESH_TYPE", "3D") == "wedge"
+
+
+def velocity_interpolation(cfg):
+    """Scheme of the carrier velocity at the parcels: PARTICLES velocity_interpolation, 'auto' by mesh type."""
+    s = cfg.PARTICLES.get("velocity_interpolation", "auto")
+    return s if s != "auto" else "wedgeStreamFunction" if is_wedge(cfg) else "cellPointFluxCorrected"
 
 
 def wedge_frac(cfg):
@@ -2392,9 +2405,9 @@ solution
         "{CLOUD}:rho" cell;       // carrier rho/mu fields owned by the fvOption
         "{CLOUD}:mu"  {'cellPoint' if pp.get('carrier_mu_T', False) else 'cell'};
         rho         cell;
-        U           cellPointNoSlip;        // src/myInterpolation: boundary point values zero on no-slip walls,
-                                            // no normal component on the free surface (cellPoint and
-                                            // cellPointWallModified advect parcels through it on a wedge)
+        U           {velocity_interpolation(cfg)};    // src/myInterpolation. wedgeStreamFunction (wedge) or
+                                            // cellPointFluxCorrected (3D): no flow through walls and free surface,
+                                            // volume conserved (analysis/EkanayakeLiftForce.pdf, Appendix B)
         muc         cell;
         DUcDt       cellPoint;
         vort        cell;
@@ -2406,6 +2419,8 @@ solution
         G           cell;
         gradT       cell;
     }}
+
+    midpointTracking {'yes' if pp.get('midpoint_tracking', True) else 'no'};    // needed by the exact paths of wedgeStreamFunction
 
     averagingMethod basic;
 
@@ -2441,7 +2456,7 @@ subModels
         gravity;
         {pp.get('brownian', 'BoundedBrownianMotion')}
         {{
-            lambda      {pp['brownian_lambda']:g};{"" if pp.get('brownian', 'BoundedBrownianMotion') == 'BoundedBrownianMotion' else chr(10) + "            turbulence  false;" + (chr(10) + "            displacement yes;    // random position step (overdamped Langevin), not a force" if pp.get('brownian_displacement', True) else "")}
+            lambda      {pp['brownian_lambda']:g};{"" if pp.get('brownian', 'BoundedBrownianMotion') == 'BoundedBrownianMotion' else chr(10) + "            turbulence  false;" + (chr(10) + "            displacement yes;    // random position step (overdamped Langevin), not a force" + chr(10) + f"            gradDDrift  {'yes' if pp.get('brownian_grad_d', True) else 'no'};    // drift grad(D) dt of that step (Fick's law where D varies)" if pp.get('brownian_displacement', True) else "")}
         }}
     }}
 

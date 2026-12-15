@@ -26,8 +26,11 @@ fi
 export WM_PROJECT_USER_DIR="$PWD"
 . ./etc/sourceme.sh
 
-# Libraries, in dependency order (myTurbulence links against myIntermediate;
-# the two FvOptions libraries link against both)
+# Libraries, in dependency order (myIntermediate and everything that holds
+# parcel code include exactAdvection.H of myInterpolation; myTurbulence links
+# against myIntermediate; the two FvOptions libraries link against both)
+wmakeLnInclude -u src/myInterpolation
+wmake src/myInterpolation
 wmake src/myIntermediate
 wmake src/myTurbulence
 wmake src/flotation
@@ -35,7 +38,6 @@ wmake src/nuclear
 wmake src/kinematicCloudFvOptions
 wmake src/nuclearCloudFvOptions
 wmake src/xenonTransfer
-wmake src/myInterpolation
 
 # Solvers and utilities
 wmake applications/solvers/nuclearParcelFoam
