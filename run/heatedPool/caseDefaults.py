@@ -276,8 +276,8 @@ PARTICLES = dict(
                                         # noisy for 10-20 um with dt >> tau_p: U_p lags the new U_c by one step)
     lift_scale=1.0,                     # Ekanayake: multiplier of the whole lift, for sensitivity tests only
     carrier_mu_T=True,                  # parcels feel the flow's mu(T); False: uniform mu(TRef), as old cases
-    max_co=0.05,                        # cloud Courant number: 0.5 piles parcels up under the free surface; 0.1 still
-                                        # moves 10 nm outer-wall deposition 4x vs 0.05 (coStudy, Nov 2026)
+    max_co="auto",                      # cloud Courant number: "auto" = 0.1 with wedgeStreamFunction (0.05, 0.1 and 0.2
+                                        # agree there), 0.05 with the other schemes (not exact paths); or a number
     velocity_interpolation="auto",      # carrier velocity at the parcels (src/myInterpolation): "auto" = wedgeStreamFunction on
                                         # a wedge (volume-conserving inside the cells, exact paths), cellPointFluxCorrected
                                         # in 3D; or a scheme name ("cellPointNoSlip": the runs before Dec 2026)
@@ -299,6 +299,10 @@ PARTICLES = dict(
 # Stokes number is << 1 (20 um Ru: tau_p ~ 1e-4 s). Lift, as the cloud's Ekanayake force above lift_dmin, is NOT in it.
 EULERIAN = dict(
     enabled=True,
+    reference=True,         # wedges: also referenceDeposition.py (fine-grid solution, sizes up to 1 um): compare the
+                            # parcels with it, not with particleConcentrationFoam, which on the case mesh is up to
+                            # several times off for small particles (analysis/EkanayakeLiftForce.pdf, B.8)
+    reference_window=250,   # [s] v_d averaged over the last ... s (and over the second half of the run)
     max_diameter=2e-5,      # [m] the PARTICLES sizes up to this
     drift=True,             # settling + inertial drift (needed above ~100 nm: Ru settles at ~0.01 um/s at 100 nm)
     inertia=True,           # drift: include the -(U.grad)U inertial lag (negligible at these Stokes numbers)

@@ -769,6 +769,11 @@ def checks(cfg, d):
             w.append("EULERIAN enabled but not written: needs PARTICLES walls 'stick' and a diameter up to "
                      f"EULERIAN max_diameter = {eu.get('max_diameter', 2e-5):g} m")
         if eulerian_on(cfg):
+            if not reference_on(cfg) and min(eulerian_sizes(cfg)) <= 1e-6:
+                w.append("EULERIAN: particleConcentrationFoam is not a reference for small particles on these meshes (wall "
+                         "layers thinner than the first cell): steady v_d 15-20 % off at 1 nm in B and over 2x at 100 nm, "
+                         "and 'steady' is not comparable with a 2000 s run above ~10 nm. referenceDeposition.py (wedge "
+                         "cases only) solves this; in 3D compare with the same capsule as a wedge")
             big = [x for x in eulerian_sizes(cfg) if x > 1e-7]
             if eulerian_mode(cfg) == "steady" and any(x > 5e-6 * (1 + 1e-9) for x in eulerian_sizes(cfg)):
                 w.append("EULERIAN mode 'steady' with sizes above 5 um: they may have no steady state (trapped in "
@@ -1063,6 +1068,15 @@ def radiation_on(cfg):
 
 def is_wedge(cfg):
     return getattr(cfg, "MESH_TYPE", "3D") == "wedge"
+
+
+def cloud_max_co(cfg):
+    """PARTICLES max_co: 'auto' = 0.1 where the paths are exact (wedgeStreamFunction with midpoint_tracking), else 0.05."""
+    v = cfg.PARTICLES.get("max_co", "auto")
+    if v != "auto":
+        return v
+    return 0.1 if (is_wedge(cfg) and velocity_interpolation(cfg) == "wedgeStreamFunction"
+                   and cfg.PARTICLES.get("midpoint_tracking", True)) else 0.05
 
 
 def velocity_interpolation(cfg):
@@ -1527,6 +1541,11 @@ def size_label(x):
     return "d" + (f"{x * 1e9:.4g}nm" if x < 1e-6 else f"{x * 1e6:.4g}um").replace(".", "p")
 
 
+def reference_on(cfg):
+    """EULERIAN reference on a wedge: the fine-grid solution of referenceDeposition.py after particleConcentrationFoam."""
+    return eulerian_on(cfg) and is_wedge(cfg) and bool(cfg.EULERIAN.get("reference", True)) and min(eulerian_sizes(cfg)) <= 1e-6
+
+
 def eulerian_mode(cfg):
     """EULERIAN mode: 'steady', 'transient' or 'auto' = transient when a size is above 5 um (sizes that settle
     slower than the convection get trapped in closed orbits and have no steady state)."""
@@ -1628,6 +1647,9 @@ solvers { N { solver PBiCGStab; preconditioner DILU; tolerance 1e-14; relTol 0.0
 relaxationFactors { equations { N 0.9; } }
 """)
     c.write_raw("eulerian/prepareFlow", PREP_FLOW, executable=True)
+    if reference_on(cfg):       # a copy, so that the case also runs on the cluster
+        with open(os.path.join(HERE, "referenceDeposition.py"), encoding="utf8") as f:
+            c.write_raw("eulerian/referenceDeposition.py", f.read(), executable=True)
 
 
 # ============================================================================= thin shell
@@ -2397,7 +2419,7 @@ solution
     transient       yes;
     cellValueSourceCorrection off;
 
-    maxCo           {fmt(pp['max_co'])};
+    maxCo           {fmt(cloud_max_co(cfg))};
     logFrequency    {int(pp['log_frequency'])};
 
     interpolationSchemes
@@ -3192,6 +3214,14 @@ python3 eulerian/prepareFlow "$(foamListTimes -latestTime)" > eulerian/log.prepa
     && runApplication -s C postProcess -func writeCellCentres -latestTime \\
     && runApplication -s V postProcess -func writeCellVolumes -latestTime)
 """
+    if reference_on(cfg):
+        t = cfg.TRANSIENT_END_TIME - (cfg.PARTICLES.get("SOI", 0) or 0); last = cfg.EULERIAN.get("reference_window", 250)
+        win = [f"{t / 2:g}-{t:g}"] + ([f"{t - last:g}-{t:g}"] if 0 < last < t / 2 else [])
+        body += f"""
+# ---- fine-grid reference for the parcels (wedge; python3 with numpy and scipy; a failure does not stop the script)
+python3 eulerian/referenceDeposition.py eulerian --tend {t:g} --windows {",".join(win)} > eulerian/log.referenceDeposition 2>&1 \\
+    || echo "referenceDeposition.py failed: see eulerian/log.referenceDeposition"
+"""
     if slurm:
         body += "\ntouch foam.foam\n"
     body += "\n#------------------------------------------------------------------------------\n"
@@ -3360,6 +3390,7 @@ def write_summary(c, cfg, d, warnings, note):
         *([f"Eulerian          : eulerian/ (particleConcentrationFoam after the Lagrangian run, final flow frozen), "
            + ", ".join(size_label(x)[1:] for x in eulerian_sizes(cfg))
            + f", mu {'rho nu(T)' if cfg.PARTICLES.get('carrier_mu_T', False) else 'mu(TRef)'}, walls N = 0, uniform source"]
+          + (["                    then referenceDeposition.py (fine grid): the reference for the parcels"] if reference_on(cfg) else [])
           if eulerian_on(cfg) else []),
         "",
         "Warnings:" if warnings else "Warnings: none",

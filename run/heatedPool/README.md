@@ -12,6 +12,7 @@ Single phase, Boussinesq, laminar (`buoyantBoussinesqSimpleFoam` / `buoyantBouss
 | File | Purpose |
 |---|---|
 | `flowAnalysis.py` | Natural-circulation plots, contours and summary for a finished case |
+| `referenceDeposition.py` | Fine-grid reference for the deposition of small particles in a wedge case (run by Allrun) |
 | `meshStudy.py` | Mesh-sensitivity study on wedges with Grid Convergence Index |
 | `setupCase.py` | **Run this.** Asks geometry, mesh type and level, transient end time and write count, and cores (Enter accepts the suggestion); everything else comes from `caseDefaults.py`. Writes one case into `cases/` |
 | `caseDefaults.py` | Suggested answers + settings that are not asked (salt and cladding properties, calibration targets, probe layout, solver controls) |
@@ -380,7 +381,7 @@ cloud exists only in the PIMPLE stage.
 | injectors | one `manualInjection` per diameter (default 1e-9, 1e-8, 1e-7, 1e-6, 1e-5 m), `injectorID` 0, 1, …, `n_per_injection` parcels each (default 10 000, nParticle 1), released one by one evenly over `release_duration` (default 2 s) from `SOI` (default 1 s into the transient stage); `release_duration = 0` releases them all at SOI. The cloud is only built at the 2nd time step, so SOI must be > 0 |
 | positions (`injection`) | `domain` (default): random (seeded), unique points uniform in the volume of the whole liquid, 0.25 mm off the walls (`constant/FPCloudPositions<i>`, manualInjection, exact number, gradual release). `central`: the same in the central region (`margin` = 0.25 of the gap/radius and of the height kept free next to every surface). `cellZone`: cellZoneInjection over the cellZone `liquid` (the whole mesh, made by `topoSet -dict system/topoSetDict.liquid` in Allrun): random points in every cell, number ≈ `n_per_injection` (rounded per cell), all released at SOI (no `release_duration`) |
 | forces | sphereDrag, lift (`lift`: `Ekanayake` = shear + wall lift at any wall distance (Ekanayake et al. 2021, JFM 915 A103, freely rotating; fitted for Re_slip, Re_γ ≤ 0.1; above `lift_remax` = 0.1 the Takemura et al. 2009 decomposition with the Shi & Rzehak 2020 correlations, up to Re_p ≈ 4), default, all wall patches, with `lift_dmin` (no lift below, default 1 µm), `lift_hindered` (wall-normal lift × 6π/C_D,⊥, Brenner) and `lift_slip` (`terminal` = settling velocity, default, or `relative` = U_p − U_c); `McLaughlinMei` = unbounded Saffman × McLaughlin's J(ε)/J∞, Mei's fit; `SaffmanMei`; `none`), gravity (with buoyancy), BrownianMotion λ = 1e-12 (`brownian`, or BoundedBrownianMotion) |
-| integration | U analytical (`u_integration`), T analytical; maxCo 0.05 (0.5 piles parcels up under the free surface: spurious deposition; 0.1 still 4x the 10 nm outer-wall deposition of 0.05), logFrequency 1000 |
+| integration | U analytical (`u_integration`), T analytical; maxCo (`max_co = "auto"`) 0.1 with `wedgeStreamFunction`, whose paths are exact (0.05, 0.1 and 0.2 give the same deposition in B, within 4 % at 1 nm and 15 % at 100 nm), and 0.05 with the other schemes, whose errors grow with maxCo; logFrequency 1000 |
 | heat transfer | AhmedYovanovich (no T coupling back); no decay heat, dispersion, packing, damping or isotropy model |
 | particle | ρ 10980, T0 883 K, cp 296, κ 115, μ0 = salt μ(T_ref) |
 | carrier | ρ and ν constant at T_ref (the fvOption takes constants: the drag does not follow the Arrhenius μ(T), ±20 % over the salt) |
@@ -504,6 +505,35 @@ injector, so it is not triggered.
 **ForceMagnitudes.** Registered for nuclear parcels in `makeNuclearParcelCloudFunctionObjects.H` (2026-10-12).
 An older build of `liblagrangianMyIntermediate` (e.g. on the cluster) needs rebuilding, or set
 `force_magnitudes = False`.
+
+## Reference for the deposition (`EULERIAN`, `referenceDeposition.py`)
+
+After the Lagrangian run, Allrun solves the concentration equation of the same particles on the final, frozen flow, in two ways:
+
+| | `particleConcentrationFoam` | `referenceDeposition.py` |
+|---|---|---|
+| grid | the case mesh | its own, 160 × 400 (r, z) or finer, first cell 0.5–1.5 µm |
+| cases | wedge and 3D | wedge only, no inlet or outlet, tensor-product mesh |
+| sizes | up to `max_diameter` (20 µm) | up to 1 µm |
+| result | steady (or transient above 5 µm), `eulerian/postProcessing/depositionVelocity.dat` | steady and averaged over time windows, `eulerian/postProcessing/referenceDeposition.dat` (same columns, plus `grid_change`) |
+
+**Do not judge the parcels by `particleConcentrationFoam` for small particles.** The concentration layers at the walls are thinner
+than the first cell of the case mesh. In B its steady deposition is 15 % too high at 1 nm and more than twice too high at 100 nm. In A
+the total is within a few per cent, but the free surface gets only a third of the correct value at 100 nm. It remains useful in 3D and for
+quick estimates.
+
+**Compare the same time window.** Parcels start uniform, and the approach to the steady state is slow: at 100 nm the deposition over
+1000–2000 s is still about three times the steady value. Allrun averages the reference over the second half of the run and over the
+last `reference_window` (250 s). For a residence time of days, as in an irradiation, the steady value is the relevant one.
+
+`grid_change` is the change of v_d from a grid 1.6 times coarser. If it is large, repeat with a finer grid:
+
+```bash
+python3 referenceDeposition.py <case>/eulerian --cells 256x640 --windows 1000-2000,1750-2000
+```
+
+It needs numpy and scipy, and the `D_<label>` fields of `particleConcentrationFoam`. It leaves out inertia, lift and changes of the flow in time.
+`EULERIAN["reference"] = False` switches it off; a failure (e.g. no scipy on the cluster) does not stop Allrun.
 
 ## Flow-field analysis (`flowAnalysis.py`)
 
