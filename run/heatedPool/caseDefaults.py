@@ -245,7 +245,10 @@ CLUSTER = dict(enabled=True, ntasks=8, account="eu", extra=[])
 #   particle       : constantProperties (mu0 = salt mu(TRef) unless given)
 PARTICLES = dict(
     enabled=True,
-    diameters=[1e-9, 2e-9, 5e-9, 1e-8, 2e-8, 1e-7, 1e-6],   # [m]; nothing above 1 um: 10 and 20 um only deposit in an
+    diameters=[2e-10, 3e-10, 5e-10, 8e-10, 1e-9, 2e-9, 5e-9, 1e-8, 2e-8, 1e-7, 1e-6],
+                                                            # [m]; 0.2-0.8 nm: single atoms to small clusters, at the limit
+                                                            # of Stokes-Einstein (Ru atom: about 0.27 nm).
+                                                            # Nothing above 1 um: 10 and 20 um only deposit in an
                                                             # initial burst (the parcels released next to the walls, all
                                                             # in ~100 s), then stay in the steady convection loop with no
                                                             # further deposition (liftTest_20261127 gap10/map, Nov 2026).
