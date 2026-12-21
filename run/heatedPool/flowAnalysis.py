@@ -52,7 +52,10 @@ def load_settings(case):
 def geometry(cfg):
     if cfg.GEOMETRY == "A":
         return dict(ri=cfg.A_INNER_DIAMETER / 2, ro=cfg.A_OUTER_DIAMETER / 2, H=cfg.A_HEIGHT)
-    return dict(ri=0.0, ro=cfg.B_DIAMETER / 2, H=cfg.B_HEIGHT)
+    # every other geometry is a cylinder with its own diameter and height (C falls back to B's only if it has none)
+    g = cfg.GEOMETRY
+    return dict(ri=0.0, ro=getattr(cfg, f"{g}_DIAMETER", cfg.B_DIAMETER) / 2,
+                H=getattr(cfg, f"{g}_HEIGHT", cfg.B_HEIGHT))
 
 
 def latest_time(case):
