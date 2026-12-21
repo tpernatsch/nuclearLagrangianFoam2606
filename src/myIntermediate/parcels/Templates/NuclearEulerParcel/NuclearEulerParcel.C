@@ -90,7 +90,8 @@ template<class TrackCloudType>
 void Foam::NuclearEulerParcel<ParcelType>::updateChi
 (
     TrackCloudType& cloud,
-    trackingData& td
+    trackingData& td,
+    const scalar dt
 )
 {
     // One-way switch: once 1, never reverts
@@ -101,9 +102,18 @@ void Foam::NuclearEulerParcel<ParcelType>::updateChi
 
     const scalar gamma = cloud.chiSwitchModel().gamma(*this, td);
 
-    // Evaluated against the Eulerian step, not the Lagrangian sub-step
-    const scalar deltaT = cloud.mesh().time().deltaTValue();
-    const scalar pSwitch = 1.0 - exp(-gamma*deltaT);
+    // dt is THIS call's own Lagrangian sub-step duration, not the full
+    // Eulerian deltaT: KinematicParcel::move()'s maxCo-bounded sub-cycling
+    // calls calc() (and hence this) once per sub-step, which can be several
+    // times per Eulerian step for a parcel moving fast relative to the
+    // local cell size. Using the full deltaT here would roll one
+    // independent, full-strength Bernoulli trial per sub-step instead of
+    // one per Eulerian step, over-switching chi by roughly the sub-cycle
+    // count. Using this sub-step's own dt instead is exact: the product of
+    // per-substep survival probabilities telescopes to
+    // exp(-gamma*sum(dt_i)) = exp(-gamma*deltaT) over a full Eulerian step,
+    // regardless of how many sub-steps it was split into.
+    const scalar pSwitch = 1.0 - exp(-gamma*dt);
 
     if (cloud.rndGen().template sample01<scalar>() < pSwitch)
     {
@@ -246,7 +256,7 @@ void Foam::NuclearEulerParcel<ParcelType>::calc
     const scalar dt
 )
 {
-    this->updateChi(cloud, td);
+    this->updateChi(cloud, td, dt);
 
     // Define local properties at beginning of time step
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

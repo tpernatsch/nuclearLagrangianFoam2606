@@ -31,8 +31,11 @@ Group
 
 Description
     Base class for the rate constant (gamma) feeding
-    NuclearEulerParcel::updateChi()'s per-Eulerian-step Bernoulli trial
-    (chi switches with probability 1 - exp(-gamma*deltaT)).
+    NuclearEulerParcel::updateChi()'s per-sub-step Bernoulli trial (chi
+    switches with probability 1 - exp(-gamma*dt), dt being the Lagrangian
+    tracking sub-step's own duration - the per-substep survival
+    probabilities telescope exactly to exp(-gamma*deltaT) over a full
+    Eulerian step regardless of how many sub-steps it took).
 
     Unlike DispersionModel/ParticleForce, this is templated directly on
     NuclearEulerCloud<CloudType> (via CloudType::nuclearEulerCloudType),

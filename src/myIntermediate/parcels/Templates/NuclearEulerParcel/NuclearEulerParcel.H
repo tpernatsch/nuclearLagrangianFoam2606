@@ -348,9 +348,10 @@ protected:
     // Protected Member Functions
 
         //- Stochastically switch chi from 0 to 1 using the cloud's
-        //- ChiSwitchModel rate
+        //- ChiSwitchModel rate, over this call's own sub-step duration dt
+        //- (not the full Eulerian step - see updateChi's own comment)
         template<class TrackCloudType>
-        void updateChi(TrackCloudType& cloud, trackingData& td);
+        void updateChi(TrackCloudType& cloud, trackingData& td, const scalar dt);
 
         //- Calculate new particle temperature from a void-fraction
         //- weighted, two-phase convective heat transfer closure
