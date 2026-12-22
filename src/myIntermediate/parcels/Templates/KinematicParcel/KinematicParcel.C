@@ -629,11 +629,18 @@ bool Foam::KinematicParcel<ParcelType>::move
                     f = min(f, dtUsed/trackTime);
                     const scalar w2 =
                         1 - exp(-0.5*f*trackTime/max(VSMALL, tau));
-                    // The parcel's own velocity is not used: it was set
+                    // The carrier part of the step is the exact path. The
+                    // parcel's own velocity is not used as such: it was set
                     // at the end of the previous sub-step and, in a field
                     // that is constant per triangle, can be that of the
-                    // triangle on the other side of an edge
-                    s = (1 - w2)*s + w2*(xe - x0)/f;
+                    // triangle on the other side of an edge. Its slip
+                    // against the carrier is, however, kept: a parcel that
+                    // responds quickly (w2 -> 1) would otherwise ride the
+                    // streamline exactly and never settle. U_ - U0 is that
+                    // slip at the parcel's position, zero for a tracer and
+                    // the terminal velocity for a heavy parcel (settling,
+                    // and the drift of any other non-drag force)
+                    s = (1 - w2)*s + w2*((xe - x0)/f + trackTime*(U_ - U0));
                 }
             }
             else
