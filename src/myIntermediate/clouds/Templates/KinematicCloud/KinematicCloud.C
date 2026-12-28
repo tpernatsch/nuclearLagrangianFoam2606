@@ -224,6 +224,14 @@ void Foam::KinematicCloud<CloudType>::evolveCloud
     typename parcelType::trackingData& td
 )
 {
+    // Must run identically on every processor, before any parcel's
+    // move() call below (directly, or via injectors_.inject()/motion()):
+    // the degenerateTetCells safeguard load it performs is a collective
+    // MPI read, and evolveCloud() -- unlike move() -- is already called
+    // once per real timestep by every rank regardless of how many
+    // parcels it owns, so this is the synchronised call site for it.
+    parcelType::ensureDegenerateCellsLoaded(cloud.pMesh());
+
     if (solution_.coupledU() || solution_.coupledT())
     {
         cloud.resetSourceTerms();

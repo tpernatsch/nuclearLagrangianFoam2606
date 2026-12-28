@@ -57,11 +57,14 @@ SourceFiles
 #include "demandDrivenEntry.H"
 #include "labelFieldIOField.H"
 #include "vectorFieldIOField.H"
+#include "boolList.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 namespace Foam
 {
+
+class polyMesh;
 
 template<class ParcelType>
 class KinematicParcel;
@@ -92,11 +95,39 @@ class KinematicParcel
         //- Number of particle tracking attempts before we assume that it stalls
         static label maxTrackAttempts;
 
+        //- Opt-in set of cells with a degenerate tet decomposition (see
+        //  ensureDegenerateCellsLoaded() for rationale), indexed by cell.
+        //  Empty, with no behaviour change, for any case that doesn't
+        //  provide a "degenerateTetCells" cellSet.
+        static boolList isDegenerateCell_;
+
+        //- Whether isDegenerateCell_ has been populated this run
+        static bool degenerateCellsLoaded_;
+
 
 public:
 
     //- Size in bytes of the fields
     static const std::size_t sizeofFields;
+
+    //- Load (once, collectively) the "degenerateTetCells" safeguard
+    //  cellSet referenced by move() below, if the case provides one.
+    //  Must be called identically -- same number of times, same order --
+    //  by every processor before any parcel's move() in a parallel run:
+    //  the underlying cellSet/IOobject read is a collective MPI operation
+    //  (Pstream::gatherList/broadcast across the whole run communicator),
+    //  so triggering it lazily from inside move() -- reached by each rank
+    //  at a different, parcel-count-dependent moment -- can desynchronise
+    //  that collective across ranks (observed: a stalled run blocked in
+    //  UIPstream::bufferIPCrecv() inside this exact read, and separately,
+    //  a "Bad token"/MPI_ERR_TRUNCATE crash, both traced back to this).
+    //  The cloud's evolve path (KinematicCloud::evolveCloud(), called
+    //  once per real timestep by every rank regardless of how many
+    //  parcels it owns) is the call site that is actually synchronised;
+    //  move() below still calls this too, as a cheap idempotent check,
+    //  so the safeguard remains correct for any caller that reaches
+    //  move() without going through that cloud-level hook.
+    static void ensureDegenerateCellsLoaded(const polyMesh& mesh);
 
 
     //- Class to hold kinematic particle constant properties

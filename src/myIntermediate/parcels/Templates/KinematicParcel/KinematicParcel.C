@@ -102,8 +102,48 @@ struct wedgeAxis
 template<class ParcelType>
 Foam::label Foam::KinematicParcel<ParcelType>::maxTrackAttempts = 1;
 
+template<class ParcelType>
+Foam::boolList Foam::KinematicParcel<ParcelType>::isDegenerateCell_;
+
+template<class ParcelType>
+bool Foam::KinematicParcel<ParcelType>::degenerateCellsLoaded_ = false;
+
 
 // * * * * * * * * * * *  Protected Member Functions * * * * * * * * * * * * //
+
+template<class ParcelType>
+void Foam::KinematicParcel<ParcelType>::ensureDegenerateCellsLoaded
+(
+    const polyMesh& mesh
+)
+{
+    if (degenerateCellsLoaded_)
+    {
+        return;
+    }
+    degenerateCellsLoaded_ = true;
+    isDegenerateCell_.setSize(mesh.nCells(), false);
+
+    cellSet degenCells
+    (
+        mesh,
+        "degenerateTetCells",
+        IOobjectOption::READ_IF_PRESENT,
+        IOobjectOption::NO_WRITE
+    );
+
+    for (const label celli : degenCells)
+    {
+        isDegenerateCell_[celli] = true;
+    }
+
+    if (degenCells.size())
+    {
+        Info<< "KinematicParcel: loaded " << degenCells.size()
+            << " known-degenerate cells (cellSet degenerateTetCells) for "
+            << "the parcel-tracking safeguard." << endl;
+    }
+}
 
 template<class ParcelType>
 template<class TrackCloudType>
@@ -446,39 +486,17 @@ bool Foam::KinematicParcel<ParcelType>::move
     // returns from that one call. Checking cell membership here, before
     // tracking into it, avoids ever making that risky call for a cell already
     // known to be degenerate.
-    static boolList isDegenerateCell;
-    static bool degenerateCellsLoaded = false;
-    if (!degenerateCellsLoaded)
-    {
-        degenerateCellsLoaded = true;
-        const polyMesh& mesh = cloud.pMesh();
-        isDegenerateCell.setSize(mesh.nCells(), false);
-
-        cellSet degenCells
-        (
-            mesh,
-            "degenerateTetCells",
-            IOobjectOption::READ_IF_PRESENT,
-            IOobjectOption::NO_WRITE
-        );
-
-        for (const label celli : degenCells)
-        {
-            isDegenerateCell[celli] = true;
-        }
-
-        if (degenCells.size())
-        {
-            Info<< "KinematicParcel: loaded " << degenCells.size()
-                << " known-degenerate cells (cellSet degenerateTetCells) for "
-                << "the parcel-tracking safeguard." << endl;
-        }
-    }
+    //
+    // The load itself is a collective MPI operation (cellSet/IOobject read)
+    // and is normally already done by KinematicCloud::evolveCloud() before
+    // any parcel reaches move() -- see ensureDegenerateCellsLoaded(). This
+    // call is just the (idempotent, single-bool-check) fallback for that.
+    ensureDegenerateCellsLoaded(cloud.pMesh());
 
     while (ttd.keepParticle && !ttd.switchProcessor && p.stepFraction() < 1)
     {
         const bool inDegenerateCell =
-            isDegenerateCell.size() && isDegenerateCell[p.cell()];
+            isDegenerateCell_.size() && isDegenerateCell_[p.cell()];
 
         if (inDegenerateCell || ++nSubCycles > maxSubCycles)
         {
